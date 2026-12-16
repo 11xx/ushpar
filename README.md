@@ -67,13 +67,19 @@ build/ushpar-compose build examples/workshop/riptide.ushx -L examples/workshop/i
 player/build/ushpar-player --source build/pool/riptide.ushpack
 ```
 
+[Prism](docs/projection.md) displays six procedural album prints with
+perspective picking and shared glass lighting. Run `make prism` and
+`examples/prism/build/prism`. Click a sleeve to bring it forward, click
+again to zoom, or drag the light across the shelf.
+
 ## Select dependencies
 
 Use `make install PREFIX="$HOME/.local"` for the complete desktop toolkit.
-Use `install-sdk`, `install-cli`, `install-gishur` or `install-player`
+Use `install-sdk`, `install-cli`, `install-gishur`, `install-player` or `install-prism`
 for a subset. DESTDIR stages an installation. The command names are
-`ushpar`, `ushpar-compose` (Python 3.9+), `ushpar-listen` (compiled sample player) and `ushpar-player`
-(authoring preview). Programs can discover the static libraries with
+`ushpar`, `ushpar-compose` (Python 3.9+), `ushpar-listen` (compiled sample player),
+`ushpar-player`
+(authoring preview) and `ushpar-prism` (album selector). Programs can discover the static libraries with
 `pkg-config --cflags --libs` and one or more module names.
 
 | Module | Responsibility |

@@ -18,6 +18,7 @@ done
 cat > minimal.c <<'C'
 #include <ushpar/program.h>
 #include <ushpar/gesture.h>
+#include <ushpar/projection.h>
 #include <ushpar/evaluation.h>
 #include <ushpar/quality.h>
 #include <ushpar/surface.h>
@@ -33,6 +34,7 @@ C
 cat > registry.c <<'C'
 #include <ushpar/player_contract.h>
 #include <ushpar/registry.h>
+#include <ushpar/projection.h>
 #include <string.h>
 int main(void) {
 #ifdef __cplusplus
@@ -40,6 +42,9 @@ int main(void) {
 #else
     usp_registry r = {0};
 #endif
+    usp_projection s;
+    usp_rect vp = {0,0,320,480};
+    if (!usp_projection_begin(&s, vp, 800)) return 2;
     const usp_provider *lens = gw_crystal_provider();
     const char *caps[] = {"crystal"};
     if (!usp_registry_freeze(&r, lens, 1, caps, 1, NULL)) {
@@ -77,6 +82,7 @@ cat > host.c <<'C'
 #include <ushpar/surface.h>
 #include <ushpar/quality.h>
 #include <ushpar/gesture.h>
+#include <ushpar/projection.h>
 int main(void) {
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
     if (usp_gishur_publish(NULL, NULL, NULL, NULL, NULL, 0)) return 5;
@@ -130,4 +136,6 @@ relocated/bin/ushpar-compose build "$workshop/riptide.ushx" -L "$workshop/instru
 "$tool" unpack pool/riptide.ushpack | cmp - pool/riptide.ush
 relocated/bin/ushpar-player --source pool/riptide.ushpack --cpu --size 720x1280 --shot pool.png
 test -s pool.png
+relocated/bin/ushpar-prism --size 512x380 --position 3 --shot prism.png
+test -s prism.png
 echo "Relocatable SDK, renderer-free C clients, C/C++ hosts and installed player checks passed"

@@ -1,0 +1,13 @@
+ushpar 1 gallery prism
+title Prism
+version 1
+
+site album option
+  param angle .52 0 .8
+  param depth .52 .35 .7
+  param spread .47 .38 .56
+
+site lamp slider
+site previous button
+site next button
+site point option

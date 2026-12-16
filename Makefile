@@ -2,6 +2,8 @@ PREFIX ?= $(HOME)/.local
 OUT ?= build
 PLAYER_OUT ?= $(if $(filter build,$(OUT)),player/build,$(OUT)/player)
 DESK_OUT ?= $(if $(filter build,$(OUT)),examples/console/build,$(OUT)/console)
+PRISM_OUT ?= $(if $(filter build,$(OUT)),examples/prism/build,$(OUT)/prism)
+PRISM_ARGS = ROOT="$(abspath $(OUT))" OUT="$(abspath $(PRISM_OUT))"
 PLAYER_ARGS = ROOT="$(abspath $(OUT))" OUT="$(abspath $(PLAYER_OUT))"
 SDK_LIBS = ushpar ushpar-registry ushpar-author ushpar-package ushpar-player-contract
 PLAYER_LIBS = ushpar-player ushpar-player-tools
@@ -23,7 +25,7 @@ PLANS = $(NAMES:%=$(OUT)/%.c)
 DESIGNS = $(NAMES:%=designs/%.ush)
 RUNTIME = $(OUT)/expr.o $(OUT)/program.o $(OUT)/thaw.o
 AUTHOR = $(OUT)/bake.o $(OUT)/compiler.o $(OUT)/expr_compile.o $(OUT)/emit.o $(OUT)/edit.o
-OPTIONAL = $(OUT)/evaluation.o $(OUT)/surface.o $(OUT)/gesture.o $(OUT)/quality.o $(OUT)/palette.o
+OPTIONAL = $(OUT)/projection.o $(OUT)/evaluation.o $(OUT)/surface.o $(OUT)/gesture.o $(OUT)/quality.o $(OUT)/palette.o
 MODULES = $(OUT)/registry.o $(RUNTIME) $(AUTHOR) $(OPTIONAL) $(OUT)/package.o
 .PHONY: all sdk check check-sdk plans clean
 all: sdk plans cli player gishur
@@ -53,7 +55,7 @@ $(OUT)/sources.c: tools/embed.py $(DESIGNS) | $(OUT)
 plans: $(PLANS) $(OUT)/sources.c
 $(OUT)/test-%: tests/%.c $(MODULES)
 	$(CC) $(FLAGS) $^ $(LDLIBS) -o $@
-CHECKS = registry bake evaluation surface expr compiler edit package gesture quality palette
+CHECKS = projection projection_ids light registry bake evaluation surface expr compiler edit package gesture quality palette
 check-sdk: $(addprefix $(OUT)/test-,$(CHECKS))
 	set -e; for t in $^; do "$$t"; done
 	$(OUT)/test-expr --emit >$(OUT)/expr-sample.h
@@ -65,7 +67,7 @@ check-sdk: $(addprefix $(OUT)/test-,$(CHECKS))
 	$(OUT)/test-bake $(OUT)/baked.c
 	$(CC) $(FLAGS) -DUSP_TEST_GENERATED tests/bake.c $(OUT)/baked.c $(RUNTIME) $(LDLIBS) -o $(OUT)/baked-runtime
 	$(OUT)/baked-runtime
-check: check-sdk check-cli check-player check-gishur check-console
+check: check-sdk check-cli check-player check-gishur check-console check-prism
 .PHONY: cli player check-cli check-player check-gpu
 cli: $(OUT)/ushpar $(OUT)/ushpar-compose
 $(OUT)/ushpar-compose: tools/compose.py | $(OUT)
@@ -82,7 +84,7 @@ check-player: player
 check-gpu: player
 	$(MAKE) -C player $(PLAYER_ARGS) check-gpu
 clean:
-	rm -rf -- "$(OUT)" "$(PLAYER_OUT)" "$(DESK_OUT)"
+	rm -rf -- "$(OUT)" "$(PLAYER_OUT)" "$(DESK_OUT)" "$(PRISM_OUT)"
 -include $(wildcard $(OUT)/*.d)
 
 .PHONY: install-sdk install-cli install-player install check-install check-window check-console check-standalone standalone
@@ -94,7 +96,7 @@ install-sdk: sdk
 install-cli: cli
 	install -Dm755 $(OUT)/ushpar "$(DEST)/bin/ushpar"
 	install -Dm755 $(OUT)/ushpar-compose "$(DEST)/bin/ushpar-compose"
-install-player: install-sdk player
+install-player: install-sdk player install-sleeve-license
 	install -d "$(DEST)/include/ushpar/player" "$(DEST)/share/ushpar/designs" "$(DEST)/share/ushpar/examples"
 	install -m644 $(PLAYER_HEADERS:%=player/src/%) "$(DEST)/include/ushpar/player"
 	install -m644 $(PLAYER_LIBS:%=$(PLAYER_OUT)/lib%.a) "$(DEST)/lib"
@@ -105,9 +107,19 @@ install-player: install-sdk player
 	install -m644 examples/loupe.ush examples/orrery.ush "$(DEST)/share/ushpar/examples"
 	install -d "$(DEST)/share/ushpar/examples/workshop"
 	install -m644 examples/workshop/*.ushc examples/workshop/*.ushx "$(DEST)/share/ushpar/examples/workshop"
+install: install-cli install-player install-gishur install-prism
+.PHONY: prism check-prism install-prism
+prism: sdk cli
+	$(MAKE) -C examples/prism $(PRISM_ARGS) all
+check-prism: prism
+	$(MAKE) -C examples/prism $(PRISM_ARGS) check
+install-prism: prism install-sleeve-license
+	install -Dm755 "$(PRISM_OUT)/prism" "$(DEST)/bin/ushpar-prism"
+	install -Dm644 examples/prism/shelf.ush "$(DEST)/share/ushpar/examples/prism/shelf.ush"
+.PHONY: install-sleeve-license
+install-sleeve-license:
 	install -Dm644 player/vendor/SLEEVE-UNLICENSE "$(DEST)/share/licenses/ushpar/SLEEVE-UNLICENSE"
-install: install-cli install-player install-gishur
-check-install: all
+check-install: all prism
 	+tests/install "$(OUT)" "$(PLAYER_OUT)"
 check-console:
 	$(MAKE) -C examples/console OUT="$(abspath $(DESK_OUT))" check
