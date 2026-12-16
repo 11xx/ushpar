@@ -78,6 +78,21 @@ static void inspect(gw_style style) {
     gw_close(v);
 }
 
+static void initial_clock(void) {
+    gw_frame f = {.count = 1, .duration = 120, .connected = true, .playing = true};
+    for (int record = 0; record < 2; ++record) {
+        gw_view *v = gw_open(NULL, GW_AURORA, false, true);
+        CHECK(v && gw_motion_history(v, record != 0));
+        gw_set_time(v, 5);
+        draw(v, &f, 100, NULL);
+        CHECK(gw_time(v) == 5 && signal_value(v, "clock") == 5);
+        gw_freeze(v, false);
+        draw(v, &f, 100.25, NULL);
+        CHECK(gw_time(v) == 5.25);
+        gw_close(v);
+    }
+}
+
 static void discontinuities(void) {
     gw_view *v = gw_open(NULL, GW_GLASS, false, true);
     gw_frame f = {.count = 1, .duration = 120, .connected = true, .playing = true, .bands = {[11] = .8f}};
@@ -113,6 +128,7 @@ int main(void) {
     CHECK(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
     CHECK(SDL_Init(SDL_INIT_VIDEO));
     CHECK(!gw_motion_history(NULL, true));
+    initial_clock();
     inspect(GW_GLASS);
     inspect(GW_AURORA);
     discontinuities();

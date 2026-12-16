@@ -39,7 +39,7 @@ $(OUT)/glasswave: $(OUT)/main.o $(CORE)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test-%: tests/%.c $(OUT)/%.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
-check: $(OUT)/test-timeline $(OUT)/test-loupe $(OUT)/test-carousel $(OUT)/test-platter $(OUT)/test-edition_cpu $(OUT)/test-replay $(OUT)/test-viscous $(OUT)/test-art $(OUT)/test-input $(OUT)/test-software $(OUT)/test-labels $(OUT)/test-layout $(OUT)/test-profile $(OUT)/test-tuning
+check: $(OUT)/test-occlusion $(OUT)/test-timeline $(OUT)/test-loupe $(OUT)/test-carousel $(OUT)/test-platter $(OUT)/test-edition_cpu $(OUT)/test-replay $(OUT)/test-viscous $(OUT)/test-art $(OUT)/test-input $(OUT)/test-software $(OUT)/test-labels $(OUT)/test-layout $(OUT)/test-profile $(OUT)/test-tuning
 	python3 -IB tools/compile.py --check
 	@for t in $^; do $$t || exit 1; done
 clean:
@@ -88,6 +88,9 @@ $(OUT)/test-adaptive: tests/adaptive.c $(OUT)/gpu.o $(OUT)/layout.o $(OUT)/profi
 
 $(OUT)/test-software: tests/software.c $(OUT)/software.o $(OUT)/edition_cpu.o $(OUT)/loupe.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
+$(OUT)/test-occlusion: tests/occlusion.c $(CORE) $(TOOLS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(CORE) $(TOOLS) $(LDLIBS) -lz -o $@
+
 $(OUT)/test-replay: tests/replay.c $(CORE) $(TOOLS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(CORE) $(TOOLS) $(LDLIBS) -lz -o $@
 $(OUT)/test-platter: tests/platter.c $(OUT)/platter.o $(OUT)/layout.o $(ROOT)/libushpar.a
