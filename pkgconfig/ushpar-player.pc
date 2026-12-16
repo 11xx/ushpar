@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: ushpar-player
+Description: Native player presentation and four compiled designs
+Version: 0.1.0
+Requires: ushpar sdl3 umber gishur json-c libsystemd harfbuzz freetype2 fontconfig libpng
+Libs: -L${libdir} -lushpar-player -lush_plat -lumber_cpu -pthread -ldl
+Cflags: -I${includedir}

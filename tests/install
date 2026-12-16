@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Build external SDK clients using only the staged headers, libraries and metadata.
+set -euo pipefail
+base=${XDG_CACHE_HOME:-"$HOME/.cache"}/ushpar
+mkdir -p "$base"
+stage=$(mktemp -d "$base/install.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+"${MAKE:-make}" -s OUT="$1" PLAYER_OUT="$2" PREFIX=/usr DESTDIR="$stage" install
+mv "$stage/usr" "$stage/relocated"
+cd "$stage"
+export PKG_CONFIG_PATH="$stage/relocated/lib/pkgconfig:$HOME/.local/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+export SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
+export XDG_CACHE_HOME="$stage/cache"
+for module in ushpar ushpar-gishur ushpar-author ushpar-package ushpar-player-contract ushpar-player ushpar-player-tools; do
+    pkg-config --validate "$module"
+    test "$(realpath "$(pkg-config --variable=prefix "$module")")" = "$stage/relocated"
+done
+cat > minimal.c <<'C'
+#include <ushpar/program.h>
+#include <ushpar/gesture.h>
+#include <ushpar/evaluation.h>
+#include <ushpar/quality.h>
+#include <ushpar/surface.h>
+#include <ushpar/palette.h>
+#include <string.h>
+void read_design(usp_program *);
+int main(void) {
+    static usp_program plan;
+    read_design(&plan);
+    return strcmp(plan.manifest.id,"glasswave") || usp_find_site(&plan,"play") < 0;
+}
+C
+cat > inspector.c <<'C'
+#include <ushpar/player_contract.h>
+#include <ushpar/bake.h>
+#include <ushpar/compiler.h>
+#include <ushpar/edit.h>
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    usp_package *pack = NULL;
+    if (usp_package_open(argv[1], &pack) != USP_PACKAGE_OK) return 3;
+    const usp_package_view *v = usp_package_content(pack);
+    size_t n;
+    const usp_signal *spec = gw_signals(&n);
+    usp_editor *e = usp_editor_open(v->source, v->source_size, spec, n, gw_validate, NULL, NULL);
+    usp_package_close(pack);
+    if (!e || gw_program_style(usp_editor_program(e)) != GW_GLASS) return 4;
+    usp_editor_close(e);
+    return 0;
+}
+C
+cat > host.c <<'C'
+#include <ushpar/gishur.h>
+#include <ushpar/player/gw_snapshot.h>
+#include <ushpar/player/gw_source.h>
+#include <ushpar/player/replay.h>
+#include <ushpar/evaluation.h>
+#include <ushpar/surface.h>
+#include <ushpar/quality.h>
+#include <ushpar/gesture.h>
+int main(void) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
+    if (usp_gishur_publish(NULL, NULL, NULL, NULL, NULL, 0)) return 5;
+    size_t n;
+    const char *s = gw_builtin_source(GW_AURORA, &n);
+    if (!s || !n || !gw_builtin(GW_AURORA)) return 2;
+    gw_view *v = gw_open(NULL, GW_AURORA, true, true);
+    gw_material a = GW_DEFAULT_MATERIAL;
+    if (!v) return 3;
+    gw_tune(v, &a, true);
+    static gw_frame frame;
+    static unsigned char image[144 * 96 * 4];
+    bool shown = gw_draw(v,&frame,144,96,1.,image) && gw_submitted(v);
+    gw_close(v);
+    gw_replay_close(NULL);
+    SDL_Quit();
+    return shown ? 0 : 4;
+}
+C
+tool=relocated/bin/ushpar
+design=relocated/share/ushpar/designs/glasswave.ush
+"$tool" check "$design"
+"$tool" pack "$design" glasswave.ushpack
+"$tool" compile --compact --symbol read_design glasswave.ushpack > design.c
+flags=(-Wall -Wextra -Wpedantic -Werror -ffp-contract=off)
+"${CC:-cc}" -std=c11 "${flags[@]}" minimal.c design.c $(pkg-config --cflags --libs ushpar) -o minimal
+./minimal
+if readelf -d minimal | grep -E 'NEEDED.*(SDL|vulkan|umber|json-c)'; then exit 1; fi
+"${CC:-cc}" -std=c11 "${flags[@]}" inspector.c $(pkg-config --cflags --libs ushpar-player-contract ushpar-package ushpar-author) -o inspector
+./inspector glasswave.ushpack
+if readelf -d inspector | grep -E 'NEEDED.*(SDL|vulkan|umber)'; then exit 1; fi
+"${CC:-cc}" -std=c11 "${flags[@]}" host.c $(pkg-config --cflags --libs ushpar-player-tools ushpar-gishur) -o host
+./host
+# Qt keyword macros must be safe to leave enabled in a C++ host.
+cp host.c host.cpp
+"${CXX:-c++}" -std=c++26 "${flags[@]}" -Dsignals=public -Dslots= -Demit= host.cpp $(pkg-config --cflags --libs ushpar-player-tools ushpar-gishur) -o host-cpp
+./host-cpp
+relocated/bin/ushpar-player --source glasswave.ushpack --cpu --size 320x180 --shot author.png
+relocated/bin/ushpar-listen --style glasswave --cpu --size 320x180 --shot built-in.png
+cmp author.png built-in.png
+echo "Relocatable SDK, renderer-free C clients, C/C++ hosts and installed player checks passed"

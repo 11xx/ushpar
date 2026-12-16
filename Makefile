@@ -1,6 +1,11 @@
 PREFIX ?= $(HOME)/.local
 OUT ?= build
+PLAYER_OUT ?= $(if $(filter build,$(OUT)),player/build,$(OUT)/player)
+DESK_OUT ?= $(if $(filter build,$(OUT)),examples/console/build,$(OUT)/console)
+PLAYER_ARGS = ROOT="$(abspath $(OUT))" OUT="$(abspath $(PLAYER_OUT))"
 SDK_LIBS = ushpar ushpar-author ushpar-package ushpar-player-contract
+PLAYER_LIBS = ushpar-player ushpar-player-tools
+PLAYER_HEADERS = glasswave.h gpu.h gw_program.h gw_snapshot.h gw_source.h profile.h replay.h scene.h tuning.h viscous.h
 DEST = $(DESTDIR)$(PREFIX)
 .DELETE_ON_ERROR:
 CC ?= cc
@@ -21,7 +26,7 @@ AUTHOR = $(OUT)/bake.o $(OUT)/compiler.o $(OUT)/expr_compile.o $(OUT)/emit.o $(O
 OPTIONAL = $(OUT)/evaluation.o $(OUT)/surface.o $(OUT)/gesture.o $(OUT)/quality.o $(OUT)/palette.o
 MODULES = $(RUNTIME) $(AUTHOR) $(OPTIONAL) $(OUT)/package.o
 .PHONY: all sdk check check-sdk plans clean
-all: sdk plans cli gishur
+all: sdk plans cli player gishur
 sdk: $(SDK_LIBS:%=$(OUT)/lib%.a)
 $(OUT):
 	mkdir -p $@
@@ -58,18 +63,24 @@ check-sdk: $(addprefix $(OUT)/test-,$(CHECKS))
 	$(OUT)/test-bake $(OUT)/baked.c
 	$(CC) $(FLAGS) -DUSP_TEST_GENERATED tests/bake.c $(OUT)/baked.c $(RUNTIME) $(LDLIBS) -o $(OUT)/baked-runtime
 	$(OUT)/baked-runtime
-check: check-sdk check-cli check-gishur
-.PHONY: cli check-cli
+check: check-sdk check-cli check-player check-gishur check-console
+.PHONY: cli player check-cli check-player check-gpu
 cli: $(OUT)/ushpar
 $(OUT)/ushpar: tools/ushpar.c $(OUT)/schema.o $(AUTHOR) $(RUNTIME) $(OUT)/package.o
 	$(CC) $(FLAGS) $(shell pkg-config --cflags json-c) $^ $(shell pkg-config --libs json-c) $(LDLIBS) -o $@
 check-cli: cli plans
 	python3 -IB tests/cli.py $(abspath $(OUT)/ushpar)
+player: sdk plans
+	$(MAKE) -C player $(PLAYER_ARGS) all
+check-player: player
+	$(MAKE) -C player $(PLAYER_ARGS) check check-response check-cli
+check-gpu: player
+	$(MAKE) -C player $(PLAYER_ARGS) check-gpu
 clean:
-	rm -rf -- "$(OUT)"
+	rm -rf -- "$(OUT)" "$(PLAYER_OUT)" "$(DESK_OUT)"
 -include $(wildcard $(OUT)/*.d)
 
-.PHONY: install-sdk install-cli install
+.PHONY: install-sdk install-cli install-player install check-install check-window check-console check-standalone standalone
 install-sdk: sdk
 	install -d "$(DEST)/include/ushpar" "$(DEST)/lib/pkgconfig"
 	install -m644 $(CORE_HEADERS) "$(DEST)/include/ushpar"
@@ -77,7 +88,31 @@ install-sdk: sdk
 	install -m644 $(SDK_LIBS:%=pkgconfig/%.pc) "$(DEST)/lib/pkgconfig"
 install-cli: cli
 	install -Dm755 $(OUT)/ushpar "$(DEST)/bin/ushpar"
-install: install-cli install-gishur
+install-player: install-sdk player
+	install -d "$(DEST)/include/ushpar/player" "$(DEST)/share/ushpar/designs" "$(DEST)/share/ushpar/examples"
+	install -m644 $(PLAYER_HEADERS:%=player/src/%) "$(DEST)/include/ushpar/player"
+	install -m644 $(PLAYER_LIBS:%=$(PLAYER_OUT)/lib%.a) "$(DEST)/lib"
+	install -m644 $(PLAYER_LIBS:%=pkgconfig/%.pc) "$(DEST)/lib/pkgconfig"
+	install -Dm755 $(PLAYER_OUT)/glasswave "$(DEST)/bin/ushpar-listen"
+	install -Dm755 $(PLAYER_OUT)/ushpar-player "$(DEST)/bin/ushpar-player"
+	install -m644 $(DESIGNS) "$(DEST)/share/ushpar/designs"
+	install -m644 examples/loupe.ush examples/orrery.ush "$(DEST)/share/ushpar/examples"
+	install -Dm644 player/vendor/SLEEVE-UNLICENSE "$(DEST)/share/licenses/ushpar/SLEEVE-UNLICENSE"
+install: install-cli install-player install-gishur
+check-install: all
+	+tests/install "$(OUT)" "$(PLAYER_OUT)"
+check-console:
+	$(MAKE) -C examples/console OUT="$(abspath $(DESK_OUT))" check
+check-window: player
+	$(MAKE) -C player $(PLAYER_ARGS) check-window
+	$(MAKE) -C examples/console OUT="$(abspath $(DESK_OUT))" window
+	player/tests/isolated-window "$(abspath $(DESK_OUT))/sound-desk" --check
+DESIGN ?= examples/loupe.ush
+BINARY ?= $(OUT)/loupe
+standalone: sdk cli
+	python3 -IB tools/standalone.py --sdk "$(OUT)" "$(DESIGN)" -o "$(BINARY)"
+check-standalone: cli player
+	python3 -IB tests/standalone.py --sdk "$(OUT)" --player "$(PLAYER_OUT)/ushpar-player" $(ARGS)
 
 .PHONY: gishur check-gishur install-gishur
 gishur: $(OUT)/libushpar-gishur.a

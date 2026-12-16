@@ -1,0 +1,117 @@
+ushpar 1 player orrery
+title Orrery
+version 1
+require transport
+require covers
+require crystal
+require knobs
+prefer spectrum
+prefer vulkan
+
+site backdrop silk
+  param relief 1 0 2
+  // The sheet breathes slowly. Music bends the sheet without flashing the lamp.
+  bind twist = .6 + convergence.angle * .78 + (reduced ? 0 : .08 * sin(clock * .19) + .12 * mid)
+  param light 1 0 2
+  param dust 1 0 2
+
+site cover print
+  param edge 1 0 2
+  param tint 1 0 2
+  param x 0 -320 320
+  param y 0 -220 220
+  param scale 1 0.65 1.45
+  param turn -4 -30 30
+  bind cx = width * 0.5
+
+// The release compiler keeps these color expressions tied to the live print.
+site scene aurora
+  param motion 1 0 2
+  param response 1 0 2
+  bind yaw = (convergence.angle - .5) * 180
+  param elevation 38 2 88
+  param intensity 1 0 2
+  param saturation 1 0 2
+  param roughness 1 0 2
+  param depth 1 0 2
+  param quality 0 0 3
+  bind key = warm
+  bind fill = cool
+
+site orbit halo
+  bind radius = .84 + .36 * convergence.angle
+  param intensity 1 0 2
+  param density 1 0 2
+
+site play sphere
+  param amber 1 0 2
+  param material 3 0 3
+  param x 0 -320 320
+  param y 0 -220 220
+  param scale 1 0.65 1.45
+
+site volume bead
+  param x 0 -320 320
+  param y 0 -220 220
+  param scale 1 0.65 1.45
+  param edge 1 0 2
+  param tint 1 0 2
+
+site title text
+  param x 0 -320 320
+  param y 0 -220 220
+  param scale 1 0.65 1.45
+
+site byline text
+  param x 0 -320 320
+  param y 0 -220 220
+  param scale 1 0.65 1.45
+
+site timeline ruler
+  param x 0 -320 320
+  param y 0 -220 220
+  param scale 1 0.65 1.45
+
+site transport controls
+  param spread 1 0.86 1.1
+
+site queue strip
+  param mode 1 0 1
+  param focus 1.35 0 2
+  param edge 1 0 2
+  param tint 1 0 2
+
+// The dial brings both satellites toward the center without moving the player controls.
+site convergence knob
+  param angle .38 0 1
+  param brush 1.4 0 2
+  param x 0 -200 200
+  param y 0 -200 200
+  param scale 1 .7 1.6
+  bind cx = width * (portrait ? .15 : .125)
+  bind cy = height * (portrait ? .30 : .43)
+  bind size = dp * 94
+
+site perihelion crystal
+  bind lens = 1.26 + .34 * bass
+  param rim 1.1 0 2
+  param tint .83 0 2
+  param dispersion 1.36 0 2
+  param x 0 -160 160
+  param y 0 -160 160
+  param scale 1 .55 1.45
+  bind cx = width * (portrait ? mix(.85,.57,convergence.angle) : mix(.86,.57,convergence.angle))
+  bind cy = height * (portrait ? .28 : .32) - dp * 78 * sin(pi * convergence.angle)
+  bind size = dp * (portrait ? 115 : 170)
+
+site aphelion crystal
+  bind lens = .88 + .48 * treble
+  param rim 1.5 0 2
+  param tint 1.18 0 2
+  param dispersion 1.19 0 2
+  param x 0 -160 160
+  param y 0 -160 160
+  param scale 1 .55 1.45
+  bind cx = width * mix(.12,.435,convergence.angle)
+  bind cy = height * (portrait ? .17 : .19) + dp * (portrait ? 24 : 125) * sin(pi * convergence.angle)
+  bind size = dp * (portrait ? 69 : 111)

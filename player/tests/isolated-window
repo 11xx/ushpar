@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+base=${XDG_CACHE_HOME:-$HOME/.cache}/ushpar
+mkdir -p "$base"
+root=$(mktemp -d "$base/window.XXXXXX")
+trap 'rm -rf -- "$root"' EXIT
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS XAUTHORITY
+export HOME="$root" XDG_RUNTIME_DIR="$root" XDG_DATA_HOME="$root/data"
+export XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache" TMPDIR="$root"
+export SDL_AUDIO_DRIVER=dummy SDL_VIDEO_DRIVER=x11 SDL_RENDER_DRIVER=software
+xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' dbus-run-session -- "$@"
