@@ -15,6 +15,7 @@ enum {
 
 typedef struct gw_motion_sample {
     double clock, step;
+    float spread;
     float bands[GW_BANDS];
 } gw_motion_sample;
 
@@ -32,7 +33,7 @@ static void gw_timeline_clear(gw_timeline *t) {
 }
 
 static void gw_timeline_record(gw_timeline *t, const gw_viscous *before, double clock, double step,
-                               const float *bands) {
+                               const float *bands, float spread) {
     /* Evict whole runs so every retained input has its original checkpoint. */
     while (t->count >= GW_TIMELINE_STRIDE &&
            (t->count == GW_TIMELINE_CAPACITY || t->samples[t->first + GW_TIMELINE_STRIDE - 1].clock < clock - 10)) {
@@ -46,6 +47,7 @@ static void gw_timeline_record(gw_timeline *t, const gw_viscous *before, double 
     gw_motion_sample *s = &t->samples[i];
     s->clock = clock;
     s->step = step;
+    s->spread = isfinite(spread) ? fminf(2, fmaxf(0, spread)) : 1;
     for (size_t j = 0; j < GW_BANDS; ++j) {
         float x = bands ? bands[j] : 0;
         s->bands[j] = isfinite(x) ? fminf(1, fmaxf(0, x)) : 0;
@@ -76,7 +78,7 @@ static void gw_timeline_restore(gw_timeline *t, double clock, gw_viscous *pose) 
     *pose = t->checkpoints[run];
     for (size_t i = run * GW_TIMELINE_STRIDE; i <= t->selected; ++i) {
         const gw_motion_sample *s = &t->samples[i];
-        gw_viscous_step(pose, s->step, s->bands);
+        gw_viscous_step_spread(pose, s->step, s->bands, s->spread);
     }
 }
 

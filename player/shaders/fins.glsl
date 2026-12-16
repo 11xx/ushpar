@@ -3,25 +3,56 @@
 float finSixth(float y){return sq(y*y*y);}
 float finSlope(float y){return y*(.18+3.28*finSixth(y));}
 
+vec3 waveOptics(){
+    if(params[164].w<.5)return vec3(1.);
+    return vec3(clamp(params[164].x,.25,2.),clamp(params[164].y,.5,2.),clamp(params[164].z,0.,2.));
+}
+float waveFootprint(){
+    return max(1.,max(params[69].x,params[69].y));
+}
+vec3 finChroma(vec3 col,float chroma){
+    float y=dot(col,vec3(.2126,.7152,.0722));
+    return max(vec3(0.),mix(vec3(y),col,chroma));
+}
+vec4 finPoseAt(int bank,int j,float count,float thickness,float density){
+    float s=clamp((float(j)+.5)*(190./count)-.5,0.,189.);
+    int j0=min(int(floor(s)),188);
+    int j1=min(j0+1,189);
+    vec4 pose=mix(finAt(bank,j0),finAt(bank,j1),s-float(j0));
+    pose.z*=thickness/density;
+    return pose;
+}
+
 struct FinHit {
     vec4 pose;
     vec2 q;
-    float z2,dist,separation,rim,backlight,cap;
+    float z2,dist,separation,rim,backlight,cap,area,detail;
 };
 
 // Keep all projected rims in the pixel footprint. Where two surfaces meet,
 // their combined rim is continuous even as the nearest normal switches sides.
-bool finHit(vec2 p,int i,float pitch,out FinHit hit){
+bool finHit(vec2 p,int i,float pitch,int finCount,vec3 opt,float foot,out FinHit hit){
+    float count=float(finCount);
     float xf=p.x/pitch-.5;
-    vec4 a=finAt(i,clamp(int(round(xf)),0,189));
+    vec4 a=finPoseAt(i,clamp(int(round(xf)),0,finCount-1),count,opt.x,opt.y);
     int k=int(round(xf-(p.y-a.x)*a.w/pitch));
     vec2 q=vec2(0.);
-    float best=-2.,runnerUp=-2.,rim=0.,backlight=0.,dist=-2.,cap=0.;
-    float bevel=max(.61,.066*pitch);
-    for(int o=-1;o<=1;o++){
+    float best=-2.,runnerUp=-2.,rim=0.,backlight=0.,dist=-2.,cap=0.,bestArea=1.,bestDetail=1.;
+    float pitchResolve=smoothstep(.65*foot,1.8*foot,pitch);
+    float effFoot=mix(foot,1.,pitchResolve);
+    float bevel=max(.61*effFoot,.066*pitch);
+    int span=(opt.y>1.25||pitch<2.*foot)?2:1;
+    for(int o=-span;o<=span;o++){
         int j=k+o;
-        if(j<0||j>=190)continue;
-        vec4 f=finAt(i,j);
+        if(j<0||j>=finCount)continue;
+        vec4 f=finPoseAt(i,j,count,opt.x,opt.y);
+        float physRx=max(.05,f.z);
+        float effRx=max(physRx,.55*foot);
+        float finArea=clamp(physRx/effRx,0.,1.);
+        float widthResolve=smoothstep(.35*foot,.8*foot,physRx);
+        float finDetail=pitchResolve*widthResolve;
+        float rimFilter=finArea*mix(.35,1.,finDetail);
+        f.z=effRx;
         vec2 n=vec2((xf-float(j))*pitch-(p.y-f.x)*f.w,p.y-f.x)/f.zy;
         // Differentiate the bowed axis for the local shear.
         n.x-=3.35*f.w*sq(n.y);
@@ -32,22 +63,22 @@ bool finHit(vec2 p,int i,float pitch,out FinHit hit){
         g.y-=g.x*f.w;
         float inset=.5*d/max(.001,length(g));
         dist=max(dist,inset);
-        float outline=bell((inset-.38*bevel)/bevel);
-        backlight+=bell((inset-2.*bevel)/bevel)*(.5+.4*n.x);
+        float outline=bell((inset-.38*bevel)/bevel)*rimFilter;
+        backlight+=bell((inset-2.*bevel)/bevel)*(.5+.4*n.x)*rimFilter;
         rim+=outline*(.51+.29*n.x);
         cap+=outline*min(1.,finSixth(n.y));
         runnerUp=max(runnerUp,min(best,d));
-        if(d>best){best=d;q=n;a=f;}
+        if(d>best){best=d;q=n;a=f;bestArea=finArea;bestDetail=finDetail;}
     }
     if(best<=-1.8)return false;
     float separation=smoothstep(0.,1.35,(best-runnerUp)*a.z);
-    hit=FinHit(a,q,best,dist,separation,rim,backlight,cap);
+    hit=FinHit(a,q,best,dist,separation,rim,backlight,cap,bestArea,bestDetail);
     return true;
 }
 
 // Sample the strip lights in the front reflection (R) and internal reflection
 // (B) directions. The exit cone controls the return at grazing angles.
-vec3 finLight(FinHit hit,vec2 p,int i,float pitch,vec3 dye,vec3 R,vec3 B,float F,float escape){
+vec3 finLight(FinHit hit,vec2 p,int i,float pitch,vec3 dye,vec3 R,vec3 B,float F,float escape,vec3 opt,float foot){
     vec2 q=hit.q;
     float y=q.y;
     float u=p.x/size.x;
@@ -58,19 +89,21 @@ vec3 finLight(FinHit hit,vec2 p,int i,float pitch,vec3 dye,vec3 R,vec3 B,float F
     float sun=1.44*bell((u-state.x+.205)*14.)+.44*bell((u-state.x-.26)*12.);
     float lamp=(shade+sun)*(i==0?1.:i==1?.72:.46);
     float poolLight=sq(sq(cos(21.*u-.31*t+lane*2.+2.5*h)));
-    vec3 tint=dye*vec3(.94,1.15,.81);
+    vec3 tint=dye*mix(vec3(1.),vec3(.94,1.15,.81),min(opt.z,1.));
     float streak=sq(sq(sin(25.*u+.17*t+1.2*lane+2.45*h)));
     float focus=sq(sq(cos(16.*u+.12*t+lane*.67-1.6*h)));
     float gradient=sat(.6-.53*y+.29*sin(34.*u-2.15*lane));
-    float bevel=max(.83,.112*pitch);
-    float edge=bell((hit.dist-.21*bevel)/(.66*bevel));
+    float effFoot=mix(foot,1.,hit.detail);
+    float bevel=max(.83*effFoot,.112*pitch);
+    float shimmer=mix(.35,1.,hit.detail);
+    float edge=bell((hit.dist-.21*bevel)/(.66*bevel))*shimmer;
     float tip=min(1.,finSixth(y));
 
     float band=bell((R.z+.28*y-.18)*3.8)*smoothstep(.25,.65,-R.x);
     float strip=bell((B.x-.46-.19*y)*7.5);
     float spot=bell((B.y+.22-y*.17)*5.3);
     float arc=bell((y+.68-.37*q.x)*6.);
-    float spec=peak((R.y+.25-.24*R.x)*9.)*bell(R.x*2.);
+    float spec=peak((R.y+.25-.24*R.x)*9.)*bell(R.x*2.)*shimmer;
     vec3 shell=tint*(.006+.077*strip+.023*spot)+pearl*(.13*band+.084*spec)*poolLight;
     shell+=tint*(.008+.65*gradient*streak)*bell((q.x-.48+.54*y)*4.8);
     shell+=tint*(1.68+.4*spot)*sq(1.-gradient)*bell((q.x+.36-.49*y)*5.1)*poolLight;
@@ -79,7 +112,7 @@ vec3 finLight(FinHit hit,vec2 p,int i,float pitch,vec3 dye,vec3 R,vec3 B,float F
     shell+=pearl*(.014+arc*.86)*band;
 
     vec3 glint=mix(tint,pearl,.067+.39*poolLight);
-    float caustic=peak((h-.178*cos(23.*u+lane+1.4*y+.21*t))*15.);
+    float caustic=peak((h-.178*cos(23.*u+lane+1.4*y+.21*t))*15.)*mix(.45,1.,hit.detail);
     shell+=dye*caustic*(.53+.24*hit.backlight)*streak;
     shell+=tint*poolLight*hit.backlight*.13;
     float flare=bell((y-.56+.41*q.x+2.1*h-.26*lane)*9.);
@@ -92,21 +125,23 @@ vec3 finLight(FinHit hit,vec2 p,int i,float pitch,vec3 dye,vec3 R,vec3 B,float F
     shell+=pearl*(.04+1.33*tip)*edge*(.1+streak);
     shell+=glint*tip*tip*(.22+.64*side)*(.22+poolLight);
     shell+=softbox(R,p.x)*(.12*F);
-    shell+=pearl*sq(sq(streak))*peak(13.*(R.y+.13*R.x-.08))*spot*band*1.8;
+    shell+=pearl*sq(sq(streak))*peak(13.*(R.y+.13*R.x-.08))*spot*band*1.8*shimmer;
     shell+=glint*(.18+.84*strip)*(1.-escape);
     vec3 seam=tint*(.054+.083*streak)+glint*(.08*hit.backlight+.17*hit.rim+.83*hit.cap);
     return lamp*mix(seam,shell,hit.separation);
 }
 
 // Follow the image formed by the rear of each bank into the next bank.
-vec3 laminate(vec3 behind,vec2 p,int bank,vec3 dye,float pitch){
+vec3 laminate(vec3 behind,vec2 p,int bank,vec3 dye,float pitch,int finCount,vec3 opt,float foot){
     const float index=1.53;
     const float criticalCos=sqrt(1.-1./(index*index));
-    float aperture=.68+.06*max(0.,5.-pitch);
+    float pitchResolve=smoothstep(.65*foot,1.8*foot,pitch);
+    float effFoot=mix(foot,1.,pitchResolve);
+    float aperture=max(.68+.06*max(0.,5.-pitch),.72*effFoot);
     vec3 light=vec3(0.),through=vec3(1.);
     for(int i=bank;i<3;i++){
         FinHit fin;
-        if(!finHit(p,i,pitch,fin)||fin.dist<=-aperture)continue;
+        if(!finHit(p,i,pitch,finCount,opt,foot,fin)||fin.dist<=-aperture)continue;
         vec4 a=fin.pose;
         vec2 q=fin.q;
         float depth=1.08*a.z*(params[137].z==0.?1.:max(.25,params[124].w));
@@ -114,7 +149,7 @@ vec3 laminate(vec3 behind,vec2 p,int bank,vec3 dye,float pitch){
         vec3 surface=vec3(q,sqrt(max(.015,fin.z2)));
         vec3 grad=vec3(q.x,finSlope(q.y),surface.z)/radii;
         grad.y-=grad.x*a.w;
-        float coverage=smoothstep(-aperture,aperture,fin.dist);
+        float coverage=smoothstep(-aperture,aperture,fin.dist)*fin.area;
 
         vec3 N=normalize(grad);
         vec3 I=vec3(0.,0.,-1.);
@@ -131,29 +166,35 @@ vec3 laminate(vec3 behind,vec2 p,int bank,vec3 dye,float pitch){
         vec3 ray=refract(T,-rear,index);
         float escape=smoothstep(criticalCos,criticalCos+.073,dot(T,rear));
         float F=mix(sq((index-1.)/(index+1.)),1.,pow5(1.-N.z));
-        light+=through*coverage*finLight(fin,p,i,pitch,dye,R,B,F,escape);
+        light+=through*coverage*finLight(fin,p,i,pitch,dye,R,B,F,escape,opt,foot);
 
         // The unrefracted background and displaced image have disjoint
         // coverage at the silhouette. The polished rim spans both footprints.
         vec3 trans=exp2(-(.84-.42*dye)*path/depth);
-        float inside=smoothstep(0.,.9,fin.dist);
-        float outside=1.-smoothstep(-aperture,0.,fin.dist);
+        float finFoot=mix(foot,1.,fin.detail);
+        float inside=smoothstep(0.,.9*finFoot,fin.dist)*fin.area;
+        float outside=1.-smoothstep(-aperture,0.,fin.dist)*fin.area;
         through*=outside+trans*inside*(1.-F)*escape*fin.separation;
         // Project a finite travel distance to bound the footprint of grazing rays.
-        if(fin.dist>0.)p+=(path*T.xy+ray.xy*(1.43*a.z))*(params[137].z==0.?1.:params[137].x);
+        float refractScale=mix(.35,1.,fin.detail);
+        if(fin.dist>0.)p+=(path*T.xy+ray.xy*(1.43*a.z))*(params[137].z==0.?1.:params[137].x)*refractScale;
     }
     return light+through*behind;
 }
 
 vec3 finsAt(vec2 p,vec3 bg){
     if(p.x<0.||p.x>size.x||p.y<field.y-1.||p.y>rule.y)return bg;
-    float pitch=size.x/190.;
+    vec3 opt=waveOptics();
+    float foot=waveFootprint();
+    int finCount=int(round(190.*opt.y));
+    float pitch=size.x/float(finCount);
     vec3 dye=colorAt(p.x);
     float x=(p.x-lens.x)/size.x;
-    dye=mix(dye,vec3(.19,.54,.49),.57*smoothstep(0.,.06,x)*bell((x-.122)*8.));
+    dye=mix(dye,vec3(.19,.54,.49),.57*min(opt.z,1.)*smoothstep(0.,.06,x)*bell((x-.122)*8.));
+    dye=finChroma(dye,opt.z);
     float d=(p.y-lineY)/field.w;
     float sun=peak((x+.096)*13.), cool=peak((x-.46)*10.);
     vec3 glow=dye*(.002+.065*sun+.019*cool)*bell(d*7.2);
     glow*=params[137].z==0.?1.:params[137].y;
-    return laminate(bg+glow,p,0,dye,pitch)+glow*.13;
+    return laminate(bg+glow,p,0,dye,pitch,finCount,opt,foot)+glow*.13;
 }

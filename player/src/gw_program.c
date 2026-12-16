@@ -242,9 +242,22 @@ static usp_expr_rgb light(gw_evaluation e, const char *name, const char *fallbac
     return e.v->inputs[gw_signal_index(fallback)].rgb;
 }
 static gw_material material(gw_evaluation e) {
-    return (gw_material){gain(e, "water", "water"),  gain(e, "water", "reflection"), gain(e, "water", "caustics"),
-                         gain(e, "scene", "motion"), gain(e, "play", "amber"),       gain(e, "cover", "edge"),
-                         gain(e, "cover", "tint"),   gain(e, "lens", "lens"),        gain(e, "scene", "response")};
+    return (gw_material){gain(e, "water", "water"),
+                         gain(e, "water", "reflection"),
+                         gain(e, "water", "caustics"),
+                         gain(e, "scene", "motion"),
+                         gain(e, "play", "amber"),
+                         gain(e, "cover", "edge"),
+                         gain(e, "cover", "tint"),
+                         gain(e, "lens", "lens"),
+                         gain(e, "scene", "response"),
+                         gain(e, "wave", "ambient"),
+                         gain(e, "wave", "direct"),
+                         gain(e, "wave", "coupling"),
+                         gain(e, "wave", "spread"),
+                         gain(e, "wave", "chroma"),
+                         clampf(gw_scalar(e, "wave", "thickness", 1), .25f, 2.f),
+                         clampf(gw_scalar(e, "wave", "density", 1), .5f, 2.f)};
 }
 static void objects(gw_uniforms *u, gw_evaluation e) {
     float (*v)[4] = u->params;
@@ -298,6 +311,8 @@ static void optics(gw_uniforms *u, gw_evaluation e) {
     put(v[136], gw_scalar(e, "cover", "turn", 0) * degree, gain(e, "queue", "edge"), gain(e, "queue", "tint"),
         roundf(clampf(gw_scalar(e, "play", "material", 0), 0, 3)));
     put(v[137], gain(e, "wave", "bend"), gain(e, "wave", "glow"), 1, 0);
+    put(v[GW_WAVE_OPTICS], clampf(gw_scalar(e, "wave", "thickness", 1), .25f, 2.f),
+        clampf(gw_scalar(e, "wave", "density", 1), .5f, 2.f), gain(e, "wave", "chroma"), 1);
 }
 bool gw_apply_optics(gw_uniforms *u, const gw_program *p, const usp_expr_value *signals, usp_error *err) {
     return gw_apply_captured_optics(u, p, signals, NULL, err);
@@ -321,6 +336,10 @@ void gw_uniform_frame(gw_uniforms *u, const gw_layout *l, const gw_frame *f, con
     gw_uniforms_tuned(u, l, f, in, style, reduced, clock, wave, &m);
     float (*v)[4] = u->params;
     optics(u, e);
+    if (legacy) {
+        put(v[GW_WAVE_OPTICS], clampf(m.thickness, .25f, 2.f), clampf(m.density, .5f, 2.f), clampf(m.chroma, 0.f, 2.f),
+            1);
+    }
     memcpy(v[138], &l->hero, sizeof v[138]);
     memcpy(v[139], &l->byline, sizeof v[139]);
     double speed = clampf(gw_scalar(e, "cover", "rpm", 33.333f), 1, 100) * SDL_PI_D / 30.;

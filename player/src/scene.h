@@ -34,7 +34,8 @@ enum gw_param {
     GW_CONTACT, /* hover, press, spring displacement, wake age */
     GW_SLOTS, /* hover slot, press slot, volume enabled */
     GW_VOLUME_MATERIAL = 70, /* edge, tint, authored, unused */
-    GW_MODES = 72 /* wave vector xy, phase, amplitude */
+    GW_MODES = 72, /* wave vector xy, phase, amplitude */
+    GW_WAVE_OPTICS = 164 /* fin thickness, fin density, fin chroma, authored flag */
 };
 /* All boxes are x,y,w,h in output pixels. Fins are three rows in order, front first.
  * Each contains center y, vertical radius and horizontal radius in physical pixels, and signed dx/dy. */

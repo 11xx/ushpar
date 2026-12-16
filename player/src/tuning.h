@@ -6,15 +6,17 @@
 extern "C" {
 #endif
 
-/* Multipliers are in [0,2]. Motion changes the ambient rate, response
- * changes the gain on sound-driven displacement independently. */
+/* Multipliers are in [0,2] (thickness in [0.25,2], density in [0.5,2]).
+ * Motion changes ambient rate; ambient, direct and coupling scale the three
+ * wave channels independently; spread scales neighbor propagation reach. */
 typedef struct gw_material {
     float water, reflection, caustics, motion, amber, edge, tint, lens, response;
+    float ambient, direct, coupling, spread, chroma, thickness, density;
 } gw_material;
 #ifdef __cplusplus
-#define GW_DEFAULT_MATERIAL gw_material{1, 1, 1, 1, 1, 1, 1, 1, 1}
+#define GW_DEFAULT_MATERIAL gw_material{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}
 #else
-#define GW_DEFAULT_MATERIAL ((gw_material){1, 1, 1, 1, 1, 1, 1, 1, 1})
+#define GW_DEFAULT_MATERIAL ((gw_material){1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1})
 #endif
 typedef enum gw_kind {
     GW_BACKGROUND,

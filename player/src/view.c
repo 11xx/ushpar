@@ -36,7 +36,7 @@ struct gw_scene {
     uint64_t palette_revision, solver_steps;
     gw_frame frame;
     gw_tick tick;
-    double clock, speed, rpm;
+    double clock, speed, rpm, spread;
     gw_viscous spring;
     gw_timeline *history;
     gw_platter motor;
@@ -120,6 +120,7 @@ gw_scene *gw_scene_open(bool synchronous_art) {
     }
     s->speed = 1;
     s->rpm = 33.333f;
+    s->spread = 1;
     s->palette = usp_palette_default();
     return s;
 }
@@ -1221,6 +1222,14 @@ bool gw_scene_rates(gw_scene *s, double motion, double rpm) {
     return true;
 }
 
+bool gw_scene_wave(gw_scene *s, double spread) {
+    if (!s || !(spread >= 0 && spread <= 2)) {
+        return false;
+    }
+    s->spread = spread;
+    return true;
+}
+
 bool gw_scene_sample(const gw_scene *s, gw_sample *out) {
     if (!s || !out || !s->initialized) {
         return false;
@@ -1330,9 +1339,9 @@ bool gw_scene_tick(gw_scene *s, gw_tick tick, const gw_frame *f) {
     if (animate) {
         const float *bands = gw_scene_demand(s) ? f->bands : NULL;
         if (s->history) {
-            gw_timeline_record(s->history, &s->spring, s->clock, step, bands);
+            gw_timeline_record(s->history, &s->spring, s->clock, step, bands, (float)s->spread);
         }
-        gw_viscous_step(&s->spring, step, bands);
+        gw_viscous_step_spread(&s->spring, step, bands, (float)s->spread);
         ++s->solver_steps;
     }
     gw_platter_tune(&s->motor, s->rpm, 5, 7);
@@ -1573,8 +1582,10 @@ bool gw_draw(gw_view *v, const gw_frame *f, int w, int h, double now, uint8_t *o
     const gw_program *p = v->program;
     gw_evaluation e = {p, v->runtime.program == p && v->runtime.ready ? &v->runtime.values : NULL};
     double speed = v->legacy ? v->material.motion : gw_scalar(e, "scene", "motion", 1);
+    double spread = v->legacy ? v->material.spread : gw_scalar(e, "wave", "spread", 1);
     v->scene->speed = fmin(2, fmax(0, speed));
     v->scene->rpm = fmin(78, fmax(8, gw_scalar(e, "cover", "rpm", 33.333f)));
+    v->scene->spread = fmin(2, fmax(0, spread));
     gw_tick tick = {.sequence = v->scene->tick.sequence + 1, .now_sec = now};
     return gw_scene_tick(v->scene, tick, f) && gw_present(v, out);
 }

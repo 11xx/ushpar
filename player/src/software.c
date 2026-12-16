@@ -496,21 +496,40 @@ static gw_rgb gw_lamp(const gw_uniforms *u, int index, gw_rgb fallback) {
     return (gw_rgb){rgb[0], rgb[1], rgb[2]};
 }
 
+static inline gw_rgb gw_rgb_chroma(gw_rgb c, float chroma) {
+    float y = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+    return (gw_rgb){gw_maxf(0.0f, gw_lerpf(y, c.r, chroma)), gw_maxf(0.0f, gw_lerpf(y, c.g, chroma)),
+                    gw_maxf(0.0f, gw_lerpf(y, c.b, chroma))};
+}
+
 typedef struct gw_fin_col {
     float br_r, br_g, br_b, er_r, er_g, er_b;
 } gw_fin_col;
 
 typedef struct gw_fin_prep {
-    float cy, inv_ry, rx, fx, lean;
+    float cy, inv_ry, rx, fx, lean, area, detail;
     int iy0, iy1, ix_min, ix_max, col_idx;
 } gw_fin_prep;
 
 /* Three glass fin ribbons rendered back-to-front (layer 2 -> 1 -> 0) in horizontal planar-float scanline tiles. */
 static void gw_draw_fins(int w, int h, const gw_uniforms *u, float split_x, gw_rgb accent, float accent_power,
                          uint8_t *out) {
-    enum { GW_FIN_TILE = 512 };
+    enum { GW_FIN_TILE = 512, GW_MAX_VISUAL_FINS = GW_FINS * 2 };
     float fw = (float)w;
-    float pitch = fw / (float)GW_FINS;
+    float opt_thick = 1.0f, opt_dens = 1.0f, opt_chroma = 1.0f;
+    if (gw_finite(u->params[GW_WAVE_OPTICS][3], 0.0f) > 0.5f) {
+        opt_thick = gw_clampf(gw_finite(u->params[GW_WAVE_OPTICS][0], 1.0f), 0.25f, 2.0f);
+        opt_dens = gw_clampf(gw_finite(u->params[GW_WAVE_OPTICS][1], 1.0f), 0.5f, 2.0f);
+        opt_chroma = gw_clampf(gw_finite(u->params[GW_WAVE_OPTICS][2], 1.0f), 0.0f, 2.0f);
+    }
+    int fin_count = (int)lroundf((float)GW_FINS * opt_dens);
+    if (fin_count < 1) {
+        fin_count = 1;
+    } else if (fin_count > GW_MAX_VISUAL_FINS) {
+        fin_count = GW_MAX_VISUAL_FINS;
+    }
+    float pitch = fw / (float)fin_count;
+    float rho_p = gw_smoothstep(0.65f, 1.8f, pitch);
     float trans_w = gw_maxf(0.14f * fw, 24.0f);
     float split_lo = split_x - 0.55f * trans_w;
     float split_hi = split_x + 0.45f * trans_w;
@@ -543,8 +562,15 @@ static void gw_draw_fins(int w, int h, const gw_uniforms *u, float split_x, gw_r
         skew = .54f + .46f * bend;
         bias = .12f * cosf(yaw + .42f) * (1.28f - .28f * rough);
     }
-    gw_fin_col cols[GW_FINS];
-    for (int j = 0; j < GW_FINS; ++j) {
+    warm_body = gw_rgb_chroma(warm_body, opt_chroma);
+    warm_edge = gw_rgb_chroma(warm_edge, opt_chroma);
+    mid_body = gw_rgb_chroma(mid_body, opt_chroma);
+    mid_edge = gw_rgb_chroma(mid_edge, opt_chroma);
+    cool_body = gw_rgb_chroma(cool_body, opt_chroma);
+    cool_edge = gw_rgb_chroma(cool_edge, opt_chroma);
+
+    gw_fin_col cols[GW_MAX_VISUAL_FINS];
+    for (int j = 0; j < fin_count; ++j) {
         float t_col = gw_smoothstep(split_lo, split_hi, ((float)j + 0.5f) * pitch);
         bool lo = t_col < 0.45f;
         float k = lo ? (t_col * (1.0f / 0.45f)) : ((t_col - 0.45f) * (1.0f / 0.55f));
@@ -554,28 +580,51 @@ static void gw_draw_fins(int w, int h, const gw_uniforms *u, float split_x, gw_r
                                (ce.r - cb.r) * 255.0f, (ce.g - cb.g) * 255.0f, (ce.b - cb.b) * 255.0f};
     }
 
-    gw_fin_prep prep[GW_LAYERS][GW_FINS];
+    gw_fin_prep prep[GW_LAYERS][GW_MAX_VISUAL_FINS];
     int n_fins[GW_LAYERS] = {0};
+    float scale_idx = (float)GW_FINS / (float)fin_count;
+    float width_scale = opt_thick / opt_dens;
     for (int layer = 0; layer < GW_LAYERS; ++layer) {
         int cnt = 0;
-        for (int j = 0; j < GW_FINS; ++j) {
-            float cy = u->fins[layer][j][0], ry = u->fins[layer][j][1];
-            float rx = u->fins[layer][j][2], lean = u->fins[layer][j][3];
+        for (int j = 0; j < fin_count; ++j) {
+            float cy, ry, rx, lean;
+            if (fin_count == GW_FINS) {
+                cy = u->fins[layer][j][0];
+                ry = u->fins[layer][j][1];
+                rx = u->fins[layer][j][2];
+                lean = u->fins[layer][j][3];
+            } else {
+                float s = gw_clampf(((float)j + 0.5f) * scale_idx - 0.5f, 0.0f, (float)(GW_FINS - 1));
+                int j0 = (int)floorf(s);
+                if (j0 >= GW_FINS - 1) {
+                    j0 = GW_FINS - 2;
+                }
+                int j1 = j0 + 1;
+                float frac = s - (float)j0;
+                cy = gw_lerpf(u->fins[layer][j0][0], u->fins[layer][j1][0], frac);
+                ry = gw_lerpf(u->fins[layer][j0][1], u->fins[layer][j1][1], frac);
+                rx = gw_lerpf(u->fins[layer][j0][2], u->fins[layer][j1][2], frac);
+                lean = gw_lerpf(u->fins[layer][j0][3], u->fins[layer][j1][3], frac);
+            }
             if (!isfinite(cy) || !isfinite(ry) || !isfinite(rx) || !isfinite(lean) || ry <= 0.25f || rx <= 0.10f) {
                 continue;
             }
             ry = gw_clampf(ry, 0.25f, (float)h * 2.0f);
-            rx = gw_clampf(rx, 0.10f, fw * 0.5f);
+            float phys_rx = gw_clampf(rx * width_scale, 0.05f, fw * 0.5f);
+            float eff_rx = gw_maxf(phys_rx, 0.55f);
+            float area = gw_clampf(phys_rx / eff_rx, 0.0f, 1.0f);
+            float detail = rho_p * gw_smoothstep(0.35f, 0.80f, phys_rx);
             lean = gw_clampf(lean * skew, -4.0f, 4.0f);
             float fx = ((float)j + 0.5f) * pitch;
-            float max_shift = fabsf(lean) * ry + rx + 2.0f;
+            float max_shift = fabsf(lean) * ry + eff_rx + 2.0f;
             if (fx + max_shift < 0.0f || fx - max_shift >= fw) {
                 continue;
             }
             int ix_min, iy0, ix_max, iy1;
             gw_clip_bounds(fx - max_shift, cy - ry, fx + max_shift, cy + ry, w, h, &ix_min, &iy0, &ix_max, &iy1);
             if (iy0 < iy1 && ix_min < ix_max) {
-                prep[layer][cnt++] = (gw_fin_prep){cy, 1.0f / ry, rx, fx, lean, iy0, iy1, ix_min, ix_max, j};
+                prep[layer][cnt++] = (gw_fin_prep){cy, 1.0f / ry, eff_rx, fx, lean, area, detail, iy0, iy1, ix_min,
+                                                   ix_max, j};
             }
         }
         n_fins[layer] = cnt;
@@ -584,7 +633,7 @@ static void gw_draw_fins(int w, int h, const gw_uniforms *u, float split_x, gw_r
     for (int tx0 = 0; tx0 < w; tx0 += GW_FIN_TILE) {
         int tx1 = tx0 + GW_FIN_TILE < w ? tx0 + GW_FIN_TILE : w;
         int tw = tx1 - tx0;
-        int t_idx[GW_LAYERS][GW_FINS];
+        int t_idx[GW_LAYERS][GW_MAX_VISUAL_FINS];
         int t_cnt[GW_LAYERS] = {0};
         int ty0 = h, ty1 = 0;
         for (int layer = 0; layer < GW_LAYERS; ++layer) {
@@ -642,7 +691,8 @@ static void gw_draw_fins(int w, int h, const gw_uniforms *u, float split_x, gw_r
                         }
                         unpacked = true;
                     }
-                    float tip = 1.0f - vy, crest = 0.42f * tip * tip, base_lum = 0.32f + crest;
+                    float shimmer = 0.35f + 0.65f * g->detail;
+                    float tip = 1.0f - vy, crest = 0.42f * tip * tip * shimmer, base_lum = 0.32f + crest;
                     float inv_hw = 1.0f / (hw > 0.5f ? hw : 0.5f), hw_p = hw + 0.5f;
                     const gw_fin_col *c = &cols[g->col_idx];
                     float br_r = c->br_r, br_g = c->br_g, br_b = c->br_b;
@@ -650,14 +700,15 @@ static void gw_draw_fins(int w, int h, const gw_uniforms *u, float split_x, gw_r
                     int n = ix1 - ix0;
                     float dx0 = ((float)ix0 + 0.5f) - xc;
                     float *pr = rr + (ix0 - tx0), *pg = rg + (ix0 - tx0), *pb = rb + (ix0 - tx0);
+                    float fin_op = l_op * g->area;
                     for (int i = 0; i < n; ++i) {
                         float dx = dx0 + (float)i, adx = fabsf(dx);
                         float cov = gw_minf(gw_maxf(hw_p - adx, 0.0f), 1.0f);
-                        float u_edge = gw_minf(adx * inv_hw, 1.0f), rim = u_edge * u_edge;
+                        float u_edge = gw_minf(adx * inv_hw, 1.0f), rim = u_edge * u_edge * shimmer;
                         float side_c = dx < 0.0f ? .22f + bias : .22f - bias;
                         float spec_mix = gw_minf((0.50f + side_c) * rim + crest, 1.0f);
                         float lum = (base_lum + (0.62f + side_c) * rim) * l_br;
-                        float alpha = cov * l_op * (0.44f + 0.56f * rim);
+                        float alpha = cov * fin_op * (0.44f + 0.56f * rim);
                         float trans = 1.0f - alpha * 0.36f, w_add = alpha * lum;
                         pr[i] = gw_minf(pr[i] * trans + (br_r + er_r * spec_mix) * w_add, 255.0f);
                         pg[i] = gw_minf(pg[i] * trans + (br_g + er_g * spec_mix) * w_add, 255.0f);

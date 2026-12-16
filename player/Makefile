@@ -39,7 +39,7 @@ $(OUT)/glasswave: $(OUT)/main.o $(CORE)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test-%: tests/%.c $(OUT)/%.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
-check: $(OUT)/test-projections $(OUT)/test-occlusion $(OUT)/test-timeline $(OUT)/test-loupe $(OUT)/test-carousel $(OUT)/test-platter $(OUT)/test-edition_cpu $(OUT)/test-replay $(OUT)/test-viscous $(OUT)/test-art $(OUT)/test-input $(OUT)/test-software $(OUT)/test-labels $(OUT)/test-layout $(OUT)/test-profile $(OUT)/test-tuning
+check: $(OUT)/test-projections $(OUT)/test-occlusion $(OUT)/test-timeline $(OUT)/test-loupe $(OUT)/test-carousel $(OUT)/test-platter $(OUT)/test-edition_cpu $(OUT)/test-replay $(OUT)/test-viscous $(OUT)/test-motion $(OUT)/test-art $(OUT)/test-input $(OUT)/test-software $(OUT)/test-labels $(OUT)/test-layout $(OUT)/test-profile $(OUT)/test-tuning
 	python3 -IB tools/compile.py --check
 	@for t in $^; do $$t || exit 1; done
 clean:
@@ -52,13 +52,14 @@ $(OUT)/slots/glass_frag.inc: tests/slots.frag $(wildcard shaders/*.glsl) | $(OUT
 	glslangValidator -Ishaders -V --spirv-val -x $< -o $@
 $(OUT)/test-slots: src/gpu.c tests/slots.c $(OUT)/slots/glass_frag.inc $(SHADER_FILES) src/gpu.h
 	$(CC) -I$(OUT)/slots $(CPPFLAGS) $(CFLAGS) src/gpu.c tests/slots.c $(LDLIBS) -o $@
-check-gpu: $(OUT)/test-retained $(OUT)/test-adaptive $(OUT)/test-replay $(OUT)/test-slots $(OUT)/test-gpu $(OUT)/test-tuning
+check-gpu: $(OUT)/test-retained $(OUT)/test-adaptive $(OUT)/test-replay $(OUT)/test-slots $(OUT)/test-gpu $(OUT)/test-tuning $(OUT)/test-motion
 	$(OUT)/test-slots
 	$(OUT)/test-gpu
 	$(OUT)/test-tuning --gpu
 	$(OUT)/test-adaptive
 	$(OUT)/test-retained
 	$(OUT)/test-replay --gpu
+	$(OUT)/test-motion --gpu
 
 $(OUT)/test-labels: tests/labels.c $(OUT)/labels.o $(OUT)/layout.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
@@ -98,6 +99,8 @@ $(OUT)/test-occlusion: tests/occlusion.c $(CORE) $(TOOLS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(CORE) $(TOOLS) $(LDLIBS) -lz -o $@
 
 $(OUT)/test-replay: tests/replay.c $(CORE) $(TOOLS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(CORE) $(TOOLS) $(LDLIBS) -lz -o $@
+$(OUT)/test-motion: tests/motion.c $(CORE) $(TOOLS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(CORE) $(TOOLS) $(LDLIBS) -lz -o $@
 $(OUT)/test-platter: tests/platter.c $(OUT)/platter.o $(OUT)/layout.o $(ROOT)/libushpar.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@

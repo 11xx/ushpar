@@ -38,6 +38,13 @@ site backdrop haze
 site wave fins
   param bend 1 0 2
   param glow 1 0 2
+  param ambient 1 0 2
+  param direct 1 0 2
+  param coupling 1 0 2
+  param spread 1 0 2
+  param chroma 1 0 2
+  param thickness 1 0.25 2
+  param density 1 0.5 2
 
 site lens crystal
   param lens 1 0 2

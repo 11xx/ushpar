@@ -24,37 +24,54 @@ static float sq(float x) {
 static float radians(double value) {
     return (float)remainder(value, 2.0 * SDL_PI_D);
 }
-static void spectrum(gw_uniforms *out, const gw_layout *l, double time, const gw_viscous *wave, float gain) {
+static float clamp_unit(float v, float lo, float hi, float fallback) {
+    return isfinite(v) ? fmaxf(lo, fminf(hi, v)) : fallback;
+}
+static void spectrum(gw_uniforms *out, const gw_layout *l, double amb_time, const gw_viscous *wave,
+                     const gw_material *m) {
     // Each physical oscillator keeps its own phase. Reducing time before
     // applying a fractional frequency introduces a discontinuity at the wrap.
-    const float t = radians(time), gust = radians(time * .7), swing = radians(time * .8);
-    const float turn = radians(time * .99), rock = radians(time * .42);
-    const float breathe = radians(time * (.99 * 1.38 - .8 * .63));
+    const float amb_gain = clamp_unit(m->ambient, 0.f, 2.f, 1.f);
+    const float resp = clamp_unit(m->response, 0.f, 2.f, 1.f);
+    const float direct_gain = resp * clamp_unit(m->direct, 0.f, 2.f, 1.f);
+    const float spread = clamp_unit(m->spread, 0.f, 2.f, 1.f);
+    const float coupling_gain = spread > 1.0e-4f ? resp * clamp_unit(m->coupling, 0.f, 2.f, 1.f) : 0.f;
+    const float t = radians(amb_time), gust = radians(amb_time * .7), swing = radians(amb_time * .8);
+    const float turn = radians(amb_time * .99), rock = radians(amb_time * .42);
+    const float breathe = radians(amb_time * (.99 * 1.38 - .8 * .63));
+    const float arc_mix = fminf(amb_gain, 1.f);
+    const float width_mix = fminf(amb_gain, 1.4f);
     float sy = l->wave.h / 285.f;
     float pitch = l->width / (float)GW_FINS;
     for (int i = 0; i < GW_FINS; i++) {
         struct gw_base b = base[i];
         float u = b.u, a = b.a + .63f * sinf(13 * u + gust);
         float angle = b.b - swing;
-        float energy = tanhf(gain * gw_viscous_sample(wave, u));
-        float amp = b.phase + .08f * cosf(20 * u + t);
+        float d_val = (wave && direct_gain > 0.f) ? (direct_gain * gw_viscous_sample_direct(wave, u)) : 0.f;
+        float c_val = (wave && coupling_gain > 0.f) ? (coupling_gain * gw_viscous_sample_coupled(wave, u)) : 0.f;
+        float rise = tanhf(1.24f * (d_val + c_val));
+        float tilt = tanhf(1.32f * d_val + .96f * c_val);
+        float amp = b.phase + amb_gain * .08f * cosf(20 * u + t);
         for (int k = 0; k < GW_LAYERS; k++) {
             float layer = (float)k;
             float origin = a * .99f + layer * 1.86f;
             float phase = origin + turn;
             float offset = sinf(u * 9.5f + rock + layer);
-            float centre =
+            float amb_centre =
                 amp * ((58 + 10 * offset) * sinf(phase) + 23 * cosf(angle + .8f * layer) + 9 * sinf(42 * u + t));
-            float arc = .5f + .5f * cosf(origin * 1.38f + .63f * b.b + breathe + .82f * layer + .4f * offset + .62f);
+            float centre = amb_gain * amb_centre;
+            float arc_live =
+                .5f + .5f * cosf(origin * 1.38f + .63f * b.b + breathe + .82f * layer + .4f * offset + .62f);
+            float arc = .5f + arc_mix * (arc_live - .5f);
             float extent = (11.f + (91.f - .84f * fabsf(centre)) * (.32f * arc + .68f * sq(arc))) * amp;
-            float slope = .085f * sinf(b.lean + 2.1f * layer + t);
-            // The response moves and rocks the mount. Rigidity is independent of force.
-            centre += energy * (76.f - 16.f * layer);
-            slope += energy * .26f;
+            float slope = amb_gain * .11f * sinf(b.lean + 2.1f * layer + t);
+            // Direct log-frequency drive and delayed neighbor coupling move and rock the mount.
+            centre += rise * (76.f - 16.f * layer);
+            slope += tilt * .28f;
             float y = l->line + sy * centre;
             float halfheight = sy * extent;
             y = fmaxf(l->wave.y + halfheight, fminf(l->track.y - 36 * sy - halfheight, y));
-            float halfwidth = pitch * (.64f + .25f * cosf(phase + layer * 1.23f));
+            float halfwidth = pitch * (.64f + .25f * width_mix * cosf(phase + layer * 1.23f));
             vec(out->fins[k][i], y, halfheight, halfwidth, slope);
         }
     }
@@ -123,6 +140,8 @@ void gw_uniforms_tuned(gw_uniforms *u, const gw_layout *l, const gw_frame *f, co
     memcpy(u->params + GW_FOLD, optics, sizeof optics);
     vec(p[GW_SURFACE], m->water, m->reflection, m->caustics, m->motion);
     vec(p[GW_MATERIAL], m->amber, m->edge, m->tint, m->lens);
+    vec(p[GW_WAVE_OPTICS], clamp_unit(m->thickness, .25f, 2.f, 1.f), clamp_unit(m->density, .5f, 2.f, 1.f),
+        clamp_unit(m->chroma, 0.f, 2.f, 1.f), 1.f);
     p[GW_CONTACT][3] = 100;
     p[GW_SLOTS][2] = f->can_volume;
     _Static_assert(sizeof modes / sizeof modes[0] == 48, "water spectrum");
@@ -132,6 +151,6 @@ void gw_uniforms_tuned(gw_uniforms *u, const gw_layout *l, const gw_frame *f, co
             vec(p[GW_MODES + j], (float)mode->x, (float)mode->y,
                 radians(mode->phase + mode->rate * (reduced ? 0. : clock)), (float)mode->amplitude);
         }
-        spectrum(u, l, time, reduced ? NULL : spring, m->response);
+        spectrum(u, l, reduced ? 0. : clock * .16, reduced ? NULL : spring, m);
     }
 }

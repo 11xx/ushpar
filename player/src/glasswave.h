@@ -158,6 +158,9 @@ bool gw_place(gw_view *view, gw_viewport viewport);
 /* Set the shared ambient multiplier and physical record speed before a tick.
  * Defaults are 1 and 33.333 RPM. Neither depends on viewport expressions. */
 bool gw_scene_rates(gw_scene *scene, double motion, double rpm);
+/* Set the shared coupled wave propagation spread in [0, 2] before a tick.
+ * Default is 1. Zero disables lateral propagation between neighboring mounts. */
+bool gw_scene_wave(gw_scene *scene, double spread);
 /* Strictly increasing sequence, including equal-time discontinuities.
  * Rejected ticks leave the current sample intact. */
 bool gw_scene_tick(gw_scene *scene, gw_tick tick, const gw_frame *frame);

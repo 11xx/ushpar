@@ -180,7 +180,7 @@ static const role components[] = {
     {"scene", "glasswave sleeve groove aurora",
      "motion response yaw elevation intensity saturation roughness depth quality", false},
     {"water", "pool", "water reflection caustics", false},
-    {"wave", "fins", "bend glow", false},
+    {"wave", "fins", "bend glow ambient direct coupling spread chroma thickness density", false},
     {"lens", "crystal", "lens", false},
     {"cover", "print platter", "edge tint turn brush grooves lamp wear rpm gearing friction", true},
     {"play", "sphere disc", "amber material", true},

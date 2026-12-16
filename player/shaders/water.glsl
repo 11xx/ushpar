@@ -25,21 +25,27 @@ vec2 wake(vec2 d,float age){
 // Integrate the curved bright rim over a projected footprint. The water
 // resolves individual fins near their base and a continuous strip farther out.
 vec3 reflectedBank(vec2 p, float width){
+    vec3 opt=waveOptics();
+    float foot=waveFootprint();
+    float count=round(190.*opt.y);
+    float pitch=size.x/count;
+    float rhoP=smoothstep(.65*foot,1.8*foot,pitch);
     float j=clamp(p.x*190./size.x-.5,0.,188.999);
     int i=int(j);
-    vec3 dye=colorAt(p.x);
+    vec3 dye=finChroma(colorAt(p.x),opt.z);
     vec3 light=vec3(0.);
+    float bodyGain=mix(.68,1.,clamp(opt.x,.25,1.));
     for(int b=2;b>=0;b--){
         vec4 a=mix(finAt(b,i),finAt(b,i+1),fract(j));
         float radial=abs(p.y-a.x);
         float band=1.-smoothstep(-width,width,radial-a.y);
         float cap=bell((radial-a.y)/width);
-        float cut=j-a.w*(p.y-a.x)*190./size.x;
-        float side=.5+.5*cos(cut*6.2831853);
+        float cut=(p.x*count/size.x-.5)-a.w*(p.y-a.x)*count/size.x;
+        float side=.5+.5*rhoP*cos(cut*6.2831853);
         float focus=bell((p.x-lens.x+size.x*.21)*12./size.x);
         float g=.22+.56*sq(sin(16.*p.x/size.x+2.1*float(b)+.16*clockTime))+focus;
         float key=.06+.39*cap+.14*band*side;
-        vec3 glass=mix(dye,pearl,.16*cap)*(key*g);
+        vec3 glass=mix(dye,pearl,.16*cap)*(key*g*bodyGain);
         light=light*(1.-.52*band)+glass*mix(.44,1.,band);
     }
     return light;
@@ -74,7 +80,11 @@ vec3 reflectedFloor(vec2 p,vec3 bg){
     const float wall=1.68/.37;
     vec2 uv=vec2(pos.x,-.42)+reflected.xy*((wall-z)/max(.32,reflected.z));
     vec2 samplePoint=vec2(size.x*.5,ground-.37*f)+uv*vec2(1.,-1.)*(4.*f/wall);
-    vec3 hue=colorAt(samplePoint.x);
+    vec3 waveOpt=waveOptics();
+    float waveFoot=waveFootprint();
+    float finCount=round(190.*waveOpt.y);
+    float beamFilter=smoothstep(.65*waveFoot,1.8*waveFoot,size.x/finCount);
+    vec3 hue=finChroma(colorAt(samplePoint.x),waveOpt.z);
     float caustic=params[64].z;
     float refl=params[64].y;
     float spread=clamp(1.+curve*.26*level,.06,2.6);
@@ -104,8 +114,8 @@ vec3 reflectedFloor(vec2 p,vec3 bg){
         float ca=peak(115.*ray)+.12*peak(36.*ray);
         float mask=sin(41.*x-7.*depth+clockTime+.6*float(i));
         spark+=ca*(.09+1.8*sq(sq(mask)));
-        float focus=fract(j+dy*((x-.5)*size.x*.018+fin.w*22.)+grad.y*1.7);
-        beam+=peak((focus-.52)*17.)*sq(sq(mask))*bell((dy-slope*.27)*12.);
+        float focus=fract(x*finCount-.5+dy*((x-.5)*size.x*.018+fin.w*22.)+grad.y*1.7);
+        beam+=mix(.28,peak((focus-.52)*17.),beamFilter)*sq(sq(mask))*bell((dy-slope*.27)*12.);
     }
     float shaft=pow(max(0.,sin(24.*x+sin(13.*x+clockTime))),4.);
     float band=bell(depth*5.);

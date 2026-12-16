@@ -24,7 +24,8 @@ metadata. The scene also determines which optical assembly is available.
 | transport | controls | spread |
 
 Glasswave requires `water pool` with water, reflection and caustics,
-`wave fins` with bend and glow, and `lens crystal` with lens strength.
+`wave fins` with bend, glow, ambient, direct, coupling, spread, chroma,
+thickness and density, and `lens crystal` with lens strength.
 The seek target follows the host transport. Aurora requires `orbit halo`
 with radius, intensity and density. The other scenes omit these assemblies.
 Native code supplies the object shapes, drawing order, hit regions, input
@@ -67,7 +68,9 @@ range. Use these discrete settings and units for the special cases.
 | Property | Meaning |
 | --- | --- |
 | scene.quality | 0 automatic, 1 native, 2 three-quarter, 3 half. The desktop preview can override this choice. |
-| scene.motion, scene.response | Ambient time multiplier and wave response gain. The scene clock is separate from elapsed playback. |
+| scene.motion, scene.response | Ambient time multiplier and master wave response gain. The scene clock is separate from elapsed playback. |
+| wave.ambient, wave.direct, wave.coupling, wave.spread | Independent gains (0–2) for continuous ambient twist, localized log-frequency drive (`40 * 400^u` Hz), delayed neighbor wave strength and neighbor propagation spread. |
+| wave.chroma, wave.thickness, wave.density | Fin color saturation (0–2), glass half-width multiplier (0.25–2) and filtered visual fin density multiplier (0.5–2). Lamp intensity stays steady regardless of audio level unless explicitly bound. |
 | scene.yaw, scene.elevation | Lamp angles in degrees. The trigonometry functions in expressions use radians. |
 | scene.key, scene.fill | RGB bindings for the two light colors. Use the cover palette directly or mix with a constant. |
 | play.material | 0 default glass or plain disc, 1 titanium, 2 porcelain, 3 dark crystal |

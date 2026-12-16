@@ -239,7 +239,8 @@ static void test_steady_spectrum(void) {
     sample_profile(&s, prof);
     float uni_peak = profile_max_abs(prof);
     float uni_mean = profile_mean(prof);
-    CHECK(uni_peak >= 0.04f && uni_peak <= 0.30f);
+    /* A flat uniform spectrum with no spectral contrast stays calm and bounded. */
+    CHECK(uni_peak <= 0.15f);
     CHECK(fabsf(uni_mean) < 0.03f);
 
     float bass_only[GW_VISCOUS_BANDS] = {0};
@@ -745,6 +746,103 @@ static void test_constant_spectrum_no_oscillation(void) {
            (double)worst_swing, (double)max_jd250, (double)max_jfd);
 }
 
+static void test_log_frequency_and_dual_channels(void) {
+    CHECK(fabsf(gw_wave_freq_hz(0.0f) - 40.0f) < 1.0e-4f);
+    CHECK(fabsf(gw_wave_freq_hz(0.5f) - 800.0f) < 1.0e-3f);
+    CHECK(fabsf(gw_wave_freq_hz(1.0f) - 16000.0f) < 1.0e-2f);
+    CHECK(gw_wave_freq_u(40.0f) == 0.0f);
+    CHECK(fabsf(gw_wave_freq_u(800.0f) - 0.5f) < 1.0e-5f);
+    CHECK(gw_wave_freq_u(16000.0f) == 1.0f);
+    CHECK(gw_wave_freq_u(NAN) == 0.0f && gw_wave_freq_u(10.0f) == 0.0f && gw_wave_freq_u(99000.0f) == 1.0f);
+    for (int i = 0; i <= 100; ++i) {
+        float u = (float)i / 100.0f;
+        float rt = gw_wave_freq_u(gw_wave_freq_hz(u));
+        CHECK(fabsf(rt - u) < 1.0e-5f);
+    }
+    for (size_t b = 0; b < GW_VISCOUS_BANDS; ++b) {
+        float u = gw_wave_band_u(b);
+        float expected_hz = 40.0f * powf(400.0f, ((float)b + 0.5f) / (float)GW_VISCOUS_BANDS);
+        CHECK(fabsf(gw_wave_freq_hz(u) - expected_hz) < 1.0e-2f);
+    }
+
+    /* Single mid-band impulse: direct stays strictly local; coupled sends weaker delayed neighbor ripples. */
+    float mid_imp[GW_VISCOUS_BANDS] = {0};
+    mid_imp[16] = 0.90f;
+    float u16 = gw_wave_band_u(16);
+    float u_nb = u16 + 0.12f;
+
+    gw_viscous s = {0};
+    float direct_peak = 0.0f, nb_peak = 0.0f;
+    int direct_peak_f = 0, nb_peak_f = 0;
+    int fwhm_direct_200 = 0;
+    for (int f = 0; f < 90; ++f) {
+        gw_viscous_step(&s, 1.0 / 60.0, (f < 6) ? mid_imp : NULL);
+        float d = gw_viscous_sample_direct(&s, u16);
+        float cn = fabsf(gw_viscous_sample_coupled(&s, u_nb));
+        CHECK(gw_viscous_sample_direct(&s, 0.10f) == 0.0f);
+        CHECK(gw_viscous_sample_direct(&s, 0.90f) == 0.0f);
+        CHECK(gw_viscous_sample_direct(&s, u_nb) == 0.0f);
+        CHECK(gw_viscous_sample_channels(&s, u_nb, 1.0f, 0.0f) == 0.0f);
+        if (d > direct_peak) {
+            direct_peak = d;
+            direct_peak_f = f;
+        }
+        if (cn > nb_peak) {
+            nb_peak = cn;
+            nb_peak_f = f;
+        }
+        if (f == 11) {
+            for (int m = 0; m < 190; ++m) {
+                float um = ((float)m + 0.5f) / 190.0f;
+                if (fabsf(gw_viscous_sample_direct(&s, um)) >= 0.5f * fabsf(d)) {
+                    ++fwhm_direct_200;
+                }
+            }
+        }
+    }
+    CHECK(direct_peak > 0.08f);
+    CHECK(fwhm_direct_200 >= 4 && fwhm_direct_200 <= 10);
+    CHECK(nb_peak > 0.01f && nb_peak < 0.5f * direct_peak);
+    CHECK(nb_peak_f >= direct_peak_f + 6);
+
+    /* Spread control monotonically increases neighbor propagation reach; spread=0 disables propagation. */
+    const float spreads[] = {0.0f, 0.5f, 1.0f, 2.0f};
+    float nb_peaks[4] = {0};
+    for (size_t k = 0; k < 4; ++k) {
+        gw_viscous sp = {0};
+        for (int f = 0; f < 90; ++f) {
+            gw_viscous_step_spread(&sp, 1.0 / 60.0, (f < 6) ? mid_imp : NULL, spreads[k]);
+            float cn = fabsf(gw_viscous_sample_coupled(&sp, u_nb));
+            if (cn > nb_peaks[k]) {
+                nb_peaks[k] = cn;
+            }
+        }
+        step_for_hz(&sp, 6.0, 60, NULL);
+        CHECK(gw_viscous_rest(&sp));
+    }
+    CHECK(nb_peaks[0] == 0.0f);
+    CHECK(nb_peaks[1] > 0.0f && nb_peaks[2] > nb_peaks[1] && nb_peaks[3] > nb_peaks[2]);
+
+    /* Independent 30/60/144/240 Hz framerate invariance on BOTH direct and coupled channels. */
+    const int rates[] = {30, 60, 144, 240};
+    gw_viscous ref = {0};
+    step_for_hz(&ref, 0.5, 240, mid_imp);
+    for (size_t r = 0; r < 4; ++r) {
+        gw_viscous cur = {0};
+        step_for_hz(&cur, 0.5, rates[r], mid_imp);
+        for (size_t i = 0; i < GW_VISCOUS_NODES; ++i) {
+            float u = (float)i / (float)(GW_VISCOUS_NODES - 1);
+            CHECK(fabsf(gw_viscous_sample_direct(&cur, u) - gw_viscous_sample_direct(&ref, u)) < 1.0e-5f);
+            CHECK(fabsf(gw_viscous_sample_coupled(&cur, u) - gw_viscous_sample_coupled(&ref, u)) < 1.0e-5f);
+        }
+    }
+
+    printf("[PASS] log_frequency_and_dual_channels (direct=%.3f@f%d fwhm=%d/190 nb=%.4f@f%d lag=%dms spread=[%.4f,%.4f,%.4f,%.4f])\n",
+           (double)direct_peak, direct_peak_f, fwhm_direct_200, (double)nb_peak, nb_peak_f,
+           (nb_peak_f - direct_peak_f) * 1000 / 60, (double)nb_peaks[0], (double)nb_peaks[1], (double)nb_peaks[2],
+           (double)nb_peaks[3]);
+}
+
 int main(void) {
     test_zero_init_and_guards();
     test_impulse_travel_and_decay();
@@ -757,6 +855,7 @@ int main(void) {
     test_stress_bounds_and_determinism();
     test_log_db_music_responsiveness();
     test_constant_spectrum_no_oscillation();
+    test_log_frequency_and_dual_channels();
     printf("ALL TESTS PASSED\n");
     return 0;
 }
