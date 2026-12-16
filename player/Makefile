@@ -39,7 +39,7 @@ $(OUT)/glasswave: $(OUT)/main.o $(CORE)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test-%: tests/%.c $(OUT)/%.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
-check: $(OUT)/test-occlusion $(OUT)/test-timeline $(OUT)/test-loupe $(OUT)/test-carousel $(OUT)/test-platter $(OUT)/test-edition_cpu $(OUT)/test-replay $(OUT)/test-viscous $(OUT)/test-art $(OUT)/test-input $(OUT)/test-software $(OUT)/test-labels $(OUT)/test-layout $(OUT)/test-profile $(OUT)/test-tuning
+check: $(OUT)/test-projections $(OUT)/test-occlusion $(OUT)/test-timeline $(OUT)/test-loupe $(OUT)/test-carousel $(OUT)/test-platter $(OUT)/test-edition_cpu $(OUT)/test-replay $(OUT)/test-viscous $(OUT)/test-art $(OUT)/test-input $(OUT)/test-software $(OUT)/test-labels $(OUT)/test-layout $(OUT)/test-profile $(OUT)/test-tuning
 	python3 -IB tools/compile.py --check
 	@for t in $^; do $$t || exit 1; done
 clean:
@@ -67,6 +67,12 @@ $(OUT)/test-layout: tests/layout.c $(OUT)/layout.o $(OUT)/input.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 
 $(OUT)/test-profile: tests/profile.c $(OUT)/profile.o $(OUT)/layout.o $(OUT)/viscous.o
+	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
+
+$(OUT)/projections: scenarios/projections.c scenarios/scene_data.h $(CORE)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(CORE) $(LDLIBS) -o $@
+
+$(OUT)/test-projections: tests/projections.c $(CORE)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 
 $(OUT)/test-timeline: tests/timeline.c $(CORE)
@@ -114,8 +120,8 @@ $(OUT)/libushpar-player.a: $(filter %.o,$(CORE))
 check-cli: $(OUT)/glasswave $(OUT)/ushpar-player $(OUT)/test-replay
 	python3 -IB tests/cli.py $^
 
-$(OUT)/test-handoff: tests/handoff.c $(CORE)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -Wl,--wrap=SDL_AcquireGPUCommandBuffer \
+$(OUT)/test-handoff: tests/handoff.c $(CORE) $(TOOLS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(CORE) $(TOOLS) $(LDLIBS) -lz -Wl,--wrap=SDL_AcquireGPUCommandBuffer \
 	    -Wl,--wrap=SDL_WaitAndAcquireGPUSwapchainTexture -Wl,--wrap=SDL_CreateGPUGraphicsPipeline -o $@
 .PHONY: check-window
 check-window: $(OUT)/test-handoff $(OUT)/test-warm $(OUT)/test-gpu
