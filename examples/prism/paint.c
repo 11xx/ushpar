@@ -1,5 +1,6 @@
 #include "prism.h"
 #include <math.h>
+#include <string.h>
 
 static double limit(double value) {
     return fmax(0, fmin(1, value));
@@ -43,9 +44,11 @@ static void floor_pixel(const prism_frame *f, uint8_t *pix, double x, double y, 
         tint = (.44 + .15 * wave) * exp(-9.5 * depth) * limit((.42 - h) * 12);
         double border = fmin(depth, fmin(best.u, 1 - best.u));
         double band = limit(1 - fabs(border - .022) * 46);
+        double glow = limit(1 - fabs(best.u - .5 - .40 * card->light[0]) * 3);
+        double t = limit((best.u - .09) / .82);
+        t *= t * (3 - 2 * t);
         for (int c = 0; c < 3; c++) {
-            double rim = best.u < .5 ? f->light.warm[c] : f->light.cool[c];
-            double glow = limit(1 - fabs(best.u - .5 - .40 * card->light[0]) * 3);
+            double rim = (1 - t) * f->light.warm[c] + t * f->light.cool[c];
             double light = .91 * sample[c] + band * (35 + 190 * rim) * (.3 + 1.2 * glow);
             pix[c] = (uint8_t)fmin(255, dim * pix[c] + tint * light);
         }
@@ -54,6 +57,78 @@ static void floor_pixel(const prism_frame *f, uint8_t *pix, double x, double y, 
             pix[c] = (uint8_t)(dim * pix[c]);
         }
     }
+}
+
+static double shade(uint8_t *pix, const prism_card *card, const prism_frame *f, usp_hit3 best) {
+    prism_glass(pix, card, &f->light, (float)best.u, (float)best.v);
+    double border = fmin(fmin(best.u, 1 - best.u), fmin(best.v, 1 - best.v));
+    if (border < card->pixel * 1.4) {
+        double coverage = limit(.5 + border / card->pixel);
+        for (int c = 0; c < 3; c++) {
+            pix[c] = (uint8_t)(pix[c] * coverage);
+        }
+    }
+    return border;
+}
+
+/* For a stable shelf only two glass appearances are needed. After text
+   composition, unused ink pixels can hold the alternate RGB and owner ID.
+   A fresh full draw resets both this storage and the flags. */
+static bool toggle(prism *a, prism_frame *f, int id, float hover, usp_rect *damage) {
+    const usp_face *q = NULL;
+    for (size_t i = 0; i < f->scene.count; i++) {
+        if (f->scene.faces[i].id == (uint64_t)id) {
+            q = &f->scene.faces[i];
+            break;
+        }
+    }
+    if (!q || !q->focus.count || q->bounds.y < f->slider.y + f->slider.height ||
+        q->bounds.y + q->bounds.height > f->prev.y) {
+        return false;
+    }
+    int left = (int)floor(q->bounds.x), right = (int)fmin(f->width, ceil(q->bounds.x + q->bounds.width));
+    int top = (int)floor(q->bounds.y), bottom = (int)fmin(f->height, ceil(q->bounds.y + q->bounds.height));
+    prism_card *card = &f->cards[id - 1];
+    card->hover = hover;
+    bool cached = f->cached[id - 1];
+    for (int j = top; j < bottom; j++) {
+        size_t offset = ((size_t)j * (size_t)f->width + (size_t)left) * 4;
+        uint8_t *other = a->ink + offset, *shown = a->screen + offset;
+        for (int x = left; x < right; x++, other += 4, shown += 4) {
+            if (!cached) {
+                usp_hit3 hit;
+                if (!usp_projection_pick(&f->scene, x + .5, j + .5, &hit) || hit.id != (uint64_t)id) {
+                    continue;
+                }
+                if (other[3] == 255) {
+                    return false;
+                }
+                shade(other, card, f, hit);
+                other[3] = (uint8_t)id;
+            }
+            if (other[3] == id) {
+                uint8_t rgb[3];
+                memcpy(rgb, shown, 3);
+                memcpy(shown, other, 3);
+                memcpy(other, rgb, 3);
+            }
+        }
+    }
+    if (damage->width > 0) {
+        left = (int)fmin(left, damage->x);
+        right = (int)fmax(right, damage->x + damage->width);
+        top = (int)fmin(top, damage->y);
+        bottom = (int)fmax(bottom, damage->y + damage->height);
+    }
+    *damage = (usp_rect){left, top, right - left, bottom - top};
+    f->cached[id - 1] = true;
+    return true;
+}
+
+bool prism_swap_hover(prism *a, prism_frame *f, int previous, int next, usp_rect *damage) {
+    *damage = (usp_rect){0};
+    return previous != next && previous >= 0 && previous <= PRISM_COUNT && next >= 0 && next <= PRISM_COUNT &&
+           (!previous || toggle(a, f, previous, 0, damage)) && (!next || toggle(a, f, next, .58f, damage));
 }
 
 static void row(const prism_frame *f, int j, uint8_t *pix, uint64_t focus) {
@@ -67,14 +142,7 @@ static void row(const prism_frame *f, int j, uint8_t *pix, uint64_t focus) {
         usp_hit3 best = {0};
         if (usp_projection_pick(&f->scene, x, y, &best)) {
             const prism_card *card = &f->cards[best.id - 1];
-            prism_glass(pix, card, &f->light, (float)best.u, (float)best.v);
-            double border = fmin(fmin(best.u, 1 - best.u), fmin(best.v, 1 - best.v));
-            if (border < card->pixel * 1.4) {
-                double coverage = limit(.5 + border / card->pixel);
-                for (int c = 0; c < 3; c++) {
-                    pix[c] = (uint8_t)(pix[c] * coverage);
-                }
-            }
+            double border = shade(pix, card, f, best);
             if (best.id == focus && border < card->pixel * 3.2) {
                 pix[0] = 255;
                 pix[1] = 215;

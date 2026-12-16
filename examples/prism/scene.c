@@ -243,6 +243,7 @@ bool prism_draw(prism *a, prism_frame *f, int w, int h) {
     if (!layout(a, f, w, h)) {
         return false;
     }
+    memset(f->cached, 0, sizeof f->cached);
     prism_paint(a, f);
     return prism_caption(a, f) && usp_surface_commit(a->surface);
 }

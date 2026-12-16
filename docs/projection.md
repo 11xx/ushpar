@@ -95,6 +95,21 @@ space. Prism publishes album names and native bounds through a control
 surface and resolves pointer hits from the projection. A bounding rectangle
 alone can include another album or empty space.
 
+## Schedule visible changes
+
+Prism picks against the presented shelf on every pointer event. With the
+shelf at rest, moving inside one sleeve or across empty space leaves the
+visible state unchanged. The window can wait for input without rebuilding
+the scene. Slider drags use the continuous light value. Moving springs and
+window damage request frames independently of pointer motion.
+
+For a change of hovered sleeve alone, the projected bounds limit the search
+and the nearest hit determines which pixels belong to the sleeve. Prism
+stores their alternate glass colors in unused text buffer pixels. A full
+draw discards these colors. An overlap with text or controls requires a full
+draw. Materials that follow the pointer within a target must include that
+position in their redraw decision.
+
 ## Light and receiver
 
 `usp_face_light` transforms the unit eye and key directions into the face's
@@ -107,7 +122,8 @@ of the shading technique. Keep decorative reflections out of the pick list.
 
 Prism uses a procedural glass bevel, sampled artwork, a directional studio
 background and a rippled reflection. It approximates the reflected print and
-contact lighting in software. It does not solve full light transport.
+contact lighting in software. The reflected rim blends warm and cool light
+in the local coordinates of the sleeve. It does not solve full light transport.
 
 Run `make check-sdk` for transform, clipping, lighting and independent
 triangle raster tests. Run `make check-prism` for the native consumer.

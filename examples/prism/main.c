@@ -127,6 +127,8 @@ static bool event(prism *a, const prism_frame *f, SDL_Window *window, SDL_Event 
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
         return false;
+    case SDL_EVENT_WINDOW_HIDDEN:
+    case SDL_EVENT_WINDOW_MINIMIZED:
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
     case SDL_EVENT_WINDOW_FOCUS_LOST:
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
@@ -174,17 +176,127 @@ static bool event(prism *a, const prism_frame *f, SDL_Window *window, SDL_Event 
     return true;
 }
 
-static bool present(prism *a, prism_frame *f, SDL_Window *window) {
+/* Pointer coordinates only affect the display through picking and the light
+   slider. Compare the end of a drained batch with the last submitted frame. */
+typedef struct appearance {
+    double cursor, zoom, level;
+    int hover, held;
+    uint32_t focus;
+} appearance;
+
+static appearance visible(const prism *a) {
+    const usp_node *node = a->keyboard ? usp_surface_focused(a->surface) : NULL;
+    int selected = PRISM_DOT + prism_index(a->cursor.value);
+    int held = a->held == PRISM_LIGHT || a->held >= PRISM_DOT ? 0 : a->held;
+    int hover = a->hover == selected || (a->hover == held && held <= PRISM_COUNT) ? 0 : a->hover;
+    return (appearance){
+        .cursor = a->cursor.value,
+        .zoom = a->zoom.value,
+        .level = a->level,
+        .hover = hover,
+        .held = held,
+        .focus = node ? node->action : 0,
+    };
+}
+
+static bool changed(appearance a, appearance b) {
+    return a.cursor != b.cursor || a.zoom != b.zoom || a.level != b.level || a.hover != b.hover || a.held != b.held ||
+           a.focus != b.focus;
+}
+
+static bool hover_only(appearance a, appearance b) {
+    return a.cursor == b.cursor && a.zoom == b.zoom && a.level == b.level && !a.held && !b.held && !a.focus &&
+           !b.focus && a.hover != b.hover;
+}
+
+static bool present(prism *a, prism_frame *f, SDL_Window *window, bool refresh, appearance shown) {
     SDL_Surface *s = SDL_GetWindowSurface(window);
-    if (!s || !prism_draw(a, f, s->w, s->h)) {
+    if (!s) {
         return false;
     }
+    appearance state = visible(a);
+    usp_rect damage;
+    bool patch = !refresh && f->width == s->w && f->height == s->h && hover_only(shown, state) &&
+                 prism_swap_hover(a, f, shown.hover, state.hover, &damage);
+    if (!patch && !prism_draw(a, f, s->w, s->h)) {
+        return false;
+    }
+    SDL_Rect rect = {0, 0, s->w, s->h};
+    if (patch) {
+        rect = (SDL_Rect){(int)damage.x, (int)damage.y, (int)damage.width, (int)damage.height};
+    }
+    /* SDL can rotate the surface buffer or present beyond the requested rectangle. */
     if (!SDL_ConvertPixels(s->w, s->h, SDL_PIXELFORMAT_RGBA32, a->screen, s->w * 4, s->format, s->pixels, s->pitch) ||
-        !SDL_UpdateWindowSurface(window)) {
+        !SDL_UpdateWindowSurfaceRects(window, &rect, 1)) {
         return false;
     }
     usp_surface_presented(a->surface);
     return true;
+}
+
+static bool invalidated(Uint32 type) {
+    switch (type) {
+    case SDL_EVENT_WINDOW_SHOWN:
+    case SDL_EVENT_WINDOW_RESTORED:
+    case SDL_EVENT_WINDOW_EXPOSED:
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+    case SDL_EVENT_WINDOW_ICCPROF_CHANGED:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool run(prism *a, SDL_Window *win) {
+    const usp_spring_config spring = {18, 1, .0003, .001};
+    const SDL_WindowFlags invisible = SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED;
+    const uint64_t period = SDL_NS_PER_SECOND / 60;
+    uint64_t stamp = SDL_GetTicksNS(), deadline = 0;
+    bool repaint = true;
+    appearance shown = {0};
+    prism_frame f = {0};
+    for (;;) {
+        bool hidden = (SDL_GetWindowFlags(win) & invisible) != 0;
+        bool moving = !a->cursor.settled || !a->zoom.settled;
+        uint64_t now = SDL_GetTicksNS();
+        if (hidden) {
+            repaint = true;
+            deadline = 0;
+        } else if (now >= deadline && (repaint || moving || changed(visible(a), shown))) {
+            double dt = fmin(.06, (double)(now - stamp) * 1e-9);
+            stamp = now;
+            usp_spring_step(&a->cursor, &spring, dt, a->reduced);
+            usp_spring_step(&a->zoom, &spring, dt, a->reduced);
+            if (!present(a, &f, win, repaint, shown)) {
+                return false;
+            }
+            shown = visible(a);
+            repaint = false;
+            deadline = now + period;
+            moving = !a->cursor.settled || !a->zoom.settled;
+        }
+        SDL_Event e;
+        if (hidden || (!moving && !repaint && !changed(visible(a), shown))) {
+            if (!SDL_WaitEvent(&e)) {
+                return false;
+            }
+            stamp = SDL_GetTicksNS();
+        } else {
+            now = SDL_GetTicksNS();
+            int delay = deadline > now ? (int)SDL_NS_TO_MS(deadline - now + SDL_NS_PER_MS - 1) : 0;
+            if (!SDL_WaitEventTimeout(&e, delay)) {
+                continue;
+            }
+        }
+        do {
+            repaint |= invalidated(e.type);
+            if (!event(a, &f, win, e)) {
+                return true;
+            }
+        } while (SDL_PollEvent(&e));
+    }
 }
 
 static bool display(prism *a, int w, int h) {
@@ -192,41 +304,103 @@ static bool display(prism *a, int w, int h) {
         return false;
     }
     SDL_Window *win = SDL_CreateWindow("Prism", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-    bool ok = win && SDL_SetWindowMinimumSize(win, 360, 320);
-    uint64_t stamp = SDL_GetTicksNS();
-    const usp_spring_config spring = {18, 1, .0003, .001};
-    prism_frame f = {0};
-    while (ok) {
-        bool hidden = SDL_GetWindowFlags(win) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED);
-        uint64_t now = SDL_GetTicksNS();
-        double dt = fmin(.06, (double)(now - stamp) * 1e-9);
-        stamp = now;
-        if (!hidden) {
-            usp_spring_step(&a->cursor, &spring, dt, a->reduced);
-            usp_spring_step(&a->zoom, &spring, dt, a->reduced);
-            if (!present(a, &f, win)) {
-                ok = false;
-                break;
-            }
-        }
-        bool idle = hidden || (a->cursor.settled && a->zoom.settled);
-        int wait = idle ? -1 : (int)fmax(0, 16 - (double)(SDL_GetTicksNS() - now) * 1e-6);
-        SDL_Event e;
-        if (idle ? SDL_WaitEvent(&e) : SDL_WaitEventTimeout(&e, wait)) {
-            if (idle) {
-                stamp = SDL_GetTicksNS();
-            }
-            do {
-                if (!event(a, &f, win, e)) {
-                    goto done;
-                }
-            } while (SDL_PollEvent(&e));
-        }
-    }
-done:
+    bool ok = win && SDL_SetWindowMinimumSize(win, 360, 320) && run(a, win);
     SDL_DestroyWindow(win);
     SDL_Quit();
     return ok;
+}
+
+static bool check_motion(prism *a, prism_frame *f) {
+    appearance rest = visible(a);
+    for (int i = 0; i < 1024; i++) {
+        pointer(a, f, SDL_EVENT_MOUSE_MOTION, 400 + i % 57, 42 + i % 20);
+        if (changed(visible(a), rest)) {
+            return false;
+        }
+    }
+    pointer(a, f, SDL_EVENT_MOUSE_MOTION, 520, 270);
+    appearance cover = visible(a);
+    if (!changed(rest, cover) || !hover_only(rest, cover) || cover.hover != 1) {
+        return false;
+    }
+    for (int i = 0; i < 1024; i++) {
+        pointer(a, f, SDL_EVENT_MOUSE_MOTION, 480 + i % 77, 220 + i % 100);
+        if (changed(visible(a), cover)) {
+            return false;
+        }
+    }
+    pointer(a, f, SDL_EVENT_MOUSE_BUTTON_DOWN, 520, 270);
+    if (!changed(visible(a), cover) || hover_only(cover, visible(a))) {
+        return false;
+    }
+    event(a, f, NULL, (SDL_Event){.type = SDL_EVENT_WINDOW_FOCUS_LOST});
+    if (changed(rest, visible(a))) {
+        return false;
+    }
+    key(a, (SDL_KeyboardEvent){.key = SDLK_TAB});
+    if (!changed(rest, visible(a))) {
+        return false;
+    }
+    pointer(a, f, SDL_EVENT_MOUSE_MOTION, 40, 48);
+    if (changed(rest, visible(a))) {
+        return false;
+    }
+    pointer(a, f, SDL_EVENT_MOUSE_MOTION, f->points[0].x + 1, f->points[0].y + 1);
+    if (changed(rest, visible(a))) {
+        return false;
+    }
+    pointer(a, f, SDL_EVENT_MOUSE_MOTION, 40, 48);
+    return invalidated(SDL_EVENT_WINDOW_EXPOSED) && invalidated(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) &&
+           !invalidated(SDL_EVENT_MOUSE_MOTION);
+}
+
+static bool check_patches(prism *a, int w, int h) {
+    prism_frame f;
+    const int states[] = {1, 2, PRISM_COUNT, 0};
+    uint64_t hashes[PRISM_COUNT + 1] = {0};
+    size_t bytes = (size_t)w * (size_t)h * 4;
+    for (size_t i = 0; i < sizeof states / sizeof *states; i++) {
+        a->hover = states[i];
+        if (!prism_draw(a, &f, w, h)) {
+            return false;
+        }
+        hashes[a->hover] = usp_hash(a->screen, bytes);
+    }
+    if (hashes[0] == hashes[1]) {
+        return false;
+    }
+    const int path[] = {1, 2, 0, PRISM_COUNT, 1, 0, 2, 1, PRISM_COUNT, 0};
+    for (size_t i = 0; i < sizeof path / sizeof *path; i++) {
+        usp_rect damage;
+        int previous = a->hover;
+        a->hover = path[i];
+        if (!prism_swap_hover(a, &f, previous, a->hover, &damage) || damage.width <= 0 || damage.width > w ||
+            damage.height <= 0 || damage.height >= h || usp_hash(a->screen, bytes) != hashes[a->hover]) {
+            fprintf(stderr, "Hover patch %d to %d disagrees at %dx%d\n", previous, a->hover, w, h);
+            return false;
+        }
+    }
+    usp_rect damage;
+    if (prism_swap_hover(a, &f, 0, PRISM_LIGHT, &damage)) {
+        return false;
+    }
+    /* Changing the light invalidates the saved alternates even at the same size. */
+    double original = a->level;
+    adjust(a, 1 - original);
+    if (!prism_draw(a, &f, w, h) || f.cached[0]) {
+        return false;
+    }
+    a->hover = 1;
+    if (!prism_swap_hover(a, &f, 0, 1, &damage)) {
+        return false;
+    }
+    uint64_t relit = usp_hash(a->screen, bytes);
+    if (!prism_draw(a, &f, w, h) || relit != usp_hash(a->screen, bytes)) {
+        return false;
+    }
+    a->hover = 0;
+    adjust(a, original);
+    return true;
 }
 
 static bool check(prism *a) {
@@ -237,6 +411,11 @@ static bool check(prism *a) {
     if (!prism_draw(a, &f, 1040, 680) || prism_pick(&f, 520, 270) != 1) {
         return false;
     }
+    if (!check_motion(a, &f) || !check_patches(a, 901, 567) || !check_patches(a, 420, 730) ||
+        !prism_draw(a, &f, 1040, 680)) {
+        return false;
+    }
+    puts("Unchanged motion and byte-exact hover patches passed");
     pointer(a, &f, SDL_EVENT_MOUSE_BUTTON_DOWN, 520, 270);
     pointer(a, &f, SDL_EVENT_MOUSE_BUTTON_UP, 1, 1);
     if (a->zoom.target != 0) {

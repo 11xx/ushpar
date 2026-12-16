@@ -137,11 +137,13 @@ bool prism_caption(prism *a, const prism_frame *f) {
     size_t n = (size_t)f->width * (size_t)f->height;
     for (size_t i = 0; i < n; i++) {
         uint8_t *p = a->screen + 4 * i;
-        const uint8_t *q = a->ink + 4 * i;
+        uint8_t *q = a->ink + 4 * i;
         if (q[3]) {
             for (int c = 0; c < 3; c++) {
                 p[c] = (uint8_t)(q[c] + (p[c] * (255 - q[3]) + 127) / 255);
             }
+            /* Reserve nontransparent text pixels in the alternate shading buffer. */
+            q[3] = 255;
         }
     }
     glyphs(a, f, active);
