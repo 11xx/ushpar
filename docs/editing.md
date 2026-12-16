@@ -97,3 +97,15 @@ subject to the process mask. File metadata is not copied. Directory sync
 after publication is best effort. A writer that ignores the lock can race
 the comparison and rename. An interrupted write can leave a hidden temporary
 file. Package export and installation use the [package API](packages.md).
+
+## Undo and redo against a live surface
+
+Use `usp_editor_restore` with `USP_HISTORY_UNDO` or `USP_HISTORY_REDO` when
+a historical document must pass a check against current inputs. The editor
+recompiles and validates the candidate, then calls the supplied check once
+before moving either history stack. A false result preserves the current
+source, revision, dirty flag and both stacks. Retrying the same action after a
+viewport change is safe. The check receives a borrowed program. Its context
+lives for the duration of this call. Keep the check free of side effects
+and do not reenter the editor. The ordinary undo and redo calls still use
+the editor's original validator.
