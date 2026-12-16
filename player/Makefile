@@ -50,6 +50,8 @@ clean:
 $(OUT)/slots/glass_frag.inc: tests/slots.frag $(wildcard shaders/*.glsl) | $(OUT)
 	mkdir -p $(@D)
 	glslangValidator -Ishaders -V --spirv-val -x $< -o $@
+$(OUT)/test-gpu: tests/gpu.c $(OUT)/gpu.o $(OUT)/software.o $(OUT)/edition_cpu.o $(OUT)/loupe.o $(OUT)/layout.o $(OUT)/profile.o $(OUT)/viscous.o
+	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test-slots: src/gpu.c tests/slots.c $(OUT)/slots/glass_frag.inc $(SHADER_FILES) src/gpu.h
 	$(CC) -I$(OUT)/slots $(CPPFLAGS) $(CFLAGS) src/gpu.c tests/slots.c $(LDLIBS) -o $@
 check-gpu: $(OUT)/test-retained $(OUT)/test-adaptive $(OUT)/test-replay $(OUT)/test-slots $(OUT)/test-gpu $(OUT)/test-tuning $(OUT)/test-motion
@@ -79,7 +81,7 @@ $(OUT)/test-projections: tests/projections.c $(CORE)
 $(OUT)/test-timeline: tests/timeline.c $(CORE)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 
-$(OUT)/test-tuning: tests/tuning.c $(CORE)
+$(OUT)/test-tuning: tests/tuning.c $(CORE) $(ROOT)/libushpar-author.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 
 $(OUT)/replay: scenarios/replay.c scenarios/scene_data.h $(CORE)

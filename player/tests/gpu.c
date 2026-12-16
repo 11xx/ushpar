@@ -1,4 +1,6 @@
 #include "gpu.h"
+#include "profile.h"
+#include "scene.h"
 
 #include <assert.h>
 #include <limits.h>
@@ -451,6 +453,265 @@ static void test_window(SDL_GPUDevice *dev, const uint8_t *art) {
     puts("Window scale changes, partial uploads, hide/show and resize passed");
 }
 
+static void fill_asymmetric_print(uint8_t *atlas) {
+    memset(atlas, 0, (size_t)GW_ART_W * (size_t)GW_ART_H * 4u);
+    for (int y = 0; y < GW_ART_SIDE; ++y) {
+        float v = ((float)y + 0.5f) / (float)GW_ART_SIDE;
+        uint8_t *dst = atlas + ((size_t)y * (size_t)GW_ART_W) * 4u;
+        for (int x = 0; x < GW_ART_SIDE; ++x) {
+            float u = ((float)x + 0.5f) / (float)GW_ART_SIDE;
+            float r = 10.0f + 8.0f * (1.0f - v);
+            float g = 28.0f + 16.0f * (1.0f - v);
+            float b = 52.0f + 26.0f * (1.0f - v);
+            float dx = u - 0.76f;
+            float dy = v - 0.24f;
+            float d = sqrtf(dx * dx + dy * dy);
+            float halo = exp2f(-(d / 0.22f) * (d / 0.22f));
+            r += 165.0f * halo;
+            g += 68.0f * halo;
+            b += 6.0f * halo;
+            if (d < 0.16f) {
+                float core = 1.0f - (d / 0.16f) * (d / 0.16f);
+                r = 252.0f + 3.0f * core;
+                g = 128.0f + 102.0f * core;
+                b = 20.0f + 56.0f * core;
+            }
+            dst[x * 4 + 0] = (uint8_t)fminf(fmaxf(r, 0.0f), 255.0f);
+            dst[x * 4 + 1] = (uint8_t)fminf(fmaxf(g, 0.0f), 255.0f);
+            dst[x * 4 + 2] = (uint8_t)fminf(fmaxf(b, 0.0f), 255.0f);
+            dst[x * 4 + 3] = 255u;
+        }
+    }
+}
+
+static void configure_optics(gw_uniforms *u, float surface_mode, float waterline_y, float lx, float ly, float lz,
+                             float art_present, float dispersion, float mask) {
+    float len = sqrtf(lx * lx + ly * ly + lz * lz);
+    u->params[GW_ENV_LIGHT][0] = lx / len;
+    u->params[GW_ENV_LIGHT][1] = ly / len;
+    u->params[GW_ENV_LIGHT][2] = lz / len;
+    u->params[GW_ENV_LIGHT][3] = 1.0f;
+    u->params[GW_ENV_COLOR][0] = 1.0f;
+    u->params[GW_ENV_COLOR][1] = 0.88f;
+    u->params[GW_ENV_COLOR][2] = 0.68f;
+    u->params[GW_ENV_COLOR][3] = 1.25f;
+    u->params[GW_ENV_ARTWORK][0] = 0.0f;
+    u->params[GW_ENV_ARTWORK][1] = 0.0f;
+    u->params[GW_ENV_ARTWORK][2] = 1.0f;
+    u->params[GW_ENV_ARTWORK][3] = 0.65f;
+    u->params[GW_ENV_HORIZON][0] = 0.42f;
+    u->params[GW_ENV_HORIZON][1] = 0.0f;
+    u->params[GW_ENV_HORIZON][2] = 0.20f;
+    u->params[GW_ENV_HORIZON][3] = art_present;
+    u->params[GW_WATER_SURFACE][0] = surface_mode;
+    u->params[GW_WATER_SURFACE][1] = waterline_y;
+    u->params[GW_WATER_SURFACE][2] = 1.35f;
+    u->params[GW_WATER_SURFACE][3] = 1.20f;
+    u->params[GW_WATER_ABSORB][0] = 1.35f;
+    u->params[GW_WATER_ABSORB][1] = 0.42f;
+    u->params[GW_WATER_ABSORB][2] = 0.20f;
+    u->params[GW_WATER_ABSORB][3] = 0.65f;
+    u->params[GW_WATER_CAUSTIC][0] = 0.50f;
+    u->params[GW_WATER_CAUSTIC][1] = 0.72f;
+    u->params[GW_WATER_CAUSTIC][2] = 0.95f;
+    u->params[GW_WATER_CAUSTIC][3] = 1.35f;
+    u->params[GW_LENS_OPTICS][0] = 1.50f;
+    u->params[GW_LENS_OPTICS][1] = dispersion;
+    u->params[GW_LENS_OPTICS][2] = 0.60f;
+    u->params[GW_LENS_OPTICS][3] = 1.20f;
+    u->params[GW_LENS_TINT][0] = 1.0f;
+    u->params[GW_LENS_TINT][1] = 1.0f;
+    u->params[GW_LENS_TINT][2] = 1.0f;
+    u->params[GW_LENS_TINT][3] = 1.0f;
+    u->params[GW_OPTICS_OVERRIDES][0] = 0.0f;
+    u->params[GW_OPTICS_OVERRIDES][1] = 0.0f;
+    u->params[GW_OPTICS_OVERRIDES][2] = 1.25f;
+    u->params[GW_OPTICS_OVERRIDES][3] = mask;
+}
+
+static void check_gpu_cpu_parity(const char *tag, gw_gpu *gpu, int w, int h, const gw_uniforms *u, const uint8_t *ov,
+                                 const uint8_t *atlas, uint8_t *gpu_out, uint8_t *cpu_out, double max_rms, int max_abs) {
+    CHECK(gw_gpu_draw(gpu, w, h, u, ov, 1, atlas, 1, gpu_out));
+    CHECK(gw_software(w, h, u, ov, atlas, cpu_out));
+    double sum2 = 0.0;
+    int worst = 0;
+    size_t n = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < n; ++i) {
+        for (int c = 0; c < 3; ++c) {
+            int d = abs((int)gpu_out[i * 4 + c] - (int)cpu_out[i * 4 + c]);
+            sum2 += (double)d * (double)d;
+            if (d > worst) {
+                worst = d;
+            }
+        }
+    }
+    double rms = sqrt(sum2 / (double)(n * 3u));
+    if (rms > max_rms || worst > max_abs) {
+        fprintf(stderr, "parity %s failed: rms=%.3f (max %.3f), worst=%d (max %d)\n", tag, rms, max_rms, worst,
+                max_abs);
+        exit(1);
+    }
+}
+
+static double img_region_rms(const uint8_t *a, const uint8_t *b, int w, int x0, int y0, int x1, int y1) {
+    double sum2 = 0.0;
+    size_t n = 0;
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            size_t off = ((size_t)y * (size_t)w + (size_t)x) * 4u;
+            for (int c = 0; c < 3; ++c) {
+                double d = (double)a[off + c] - (double)b[off + c];
+                sum2 += d * d;
+                ++n;
+            }
+        }
+    }
+    return n ? sqrt(sum2 / (double)n) : 0.0;
+}
+
+static double img_centroid_x(const uint8_t *img, int w, int x0, int y0, int x1, int y1, double thresh) {
+    double wx = 0.0, ws = 0.0;
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            size_t off = ((size_t)y * (size_t)w + (size_t)x) * 4u;
+            double lum = 0.2126 * img[off] + 0.7152 * img[off + 1] + 0.0722 * img[off + 2];
+            if (lum > thresh) {
+                double wt = (lum - thresh) * (lum - thresh);
+                wx += (double)x * wt;
+                ws += wt;
+            }
+        }
+    }
+    return ws > 0.0 ? wx / ws : 0.5 * (double)(x0 + x1);
+}
+
+static void test_env_optics_and_parity(SDL_GPUDevice *dev) {
+    const int w = 400, h = 225;
+    const size_t bytes = (size_t)w * (size_t)h * 4u;
+    gw_gpu *gpu = gw_gpu_open_on(NULL, dev);
+    CHECK(gpu != NULL);
+    uint8_t *atlas = malloc((size_t)GW_ART_W * (size_t)GW_ART_H * 4u);
+    uint8_t *ov = calloc(bytes, 1u);
+    uint8_t *g_a = malloc(bytes);
+    uint8_t *g_b = malloc(bytes);
+    uint8_t *g_c = malloc(bytes);
+    uint8_t *c_out = malloc(bytes);
+    CHECK(atlas && ov && g_a && g_b && g_c && c_out);
+    fill_asymmetric_print(atlas);
+
+    gw_frame f = {
+        .count = 1,
+        .duration = 240.0,
+        .elapsed = 120.0,
+        .volume = 0.70f,
+        .connected = true,
+        .playing = true,
+        .can_volume = true,
+        .can_seek = true,
+    };
+    gw_input idle = {.hover = -1, .focus = -1, .held = -1, .target = -1};
+    gw_layout l;
+    gw_layout_build(&l, &f, w, h, GW_GLASS, false);
+    gw_uniforms base;
+    gw_uniforms_build(&base, &l, &f, &idle, GW_GLASS, false, 2.4, NULL);
+
+    /* 1. Legacy authored == 0 bit-identity on Vulkan. */
+    gw_uniforms u_leg_mut = base;
+    configure_optics(&u_leg_mut, 1.0f, 0.43f, 0.5f, -0.5f, 0.7f, 1.0f, 1.2f, 31.0f);
+    u_leg_mut.params[GW_ENV_LIGHT][3] = 0.0f;
+    CHECK(gw_gpu_draw(gpu, w, h, &base, ov, 1, atlas, 1, g_a));
+    CHECK(gw_gpu_draw(gpu, w, h, &u_leg_mut, NULL, 1, NULL, 1, g_b));
+    CHECK(memcmp(g_a, g_b, bytes) == 0);
+
+    /* 2. GPU vs CPU software parity across obsidian, waterline, abstract dome, dispersion on/off, all-disabled. */
+    gw_uniforms u_obs = base;
+    configure_optics(&u_obs, 0.0f, 0.54f, -0.50f, -0.55f, 0.67f, 1.0f, 0.95f, 31.0f);
+    check_gpu_cpu_parity("obsidian", gpu, w, h, &u_obs, ov, atlas, g_a, c_out, 2.0, 16);
+
+    gw_uniforms u_wat = base;
+    configure_optics(&u_wat, 1.0f, 0.43f, -0.45f, -0.55f, 0.70f, 1.0f, 0.95f, 31.0f);
+    check_gpu_cpu_parity("waterline", gpu, w, h, &u_wat, ov, atlas, g_a, c_out, 2.0, 16);
+
+    gw_uniforms u_abs = base;
+    configure_optics(&u_abs, 1.0f, 0.43f, -0.45f, -0.55f, 0.70f, 0.0f, 0.95f, 31.0f);
+    check_gpu_cpu_parity("abstract_dome", gpu, w, h, &u_abs, ov, atlas, g_a, c_out, 2.0, 16);
+
+    gw_uniforms u_nodisp = base;
+    configure_optics(&u_nodisp, 1.0f, 0.43f, 0.55f, -0.50f, 0.67f, 1.0f, 0.0f, 31.0f);
+    check_gpu_cpu_parity("dispersion_off", gpu, w, h, &u_nodisp, ov, atlas, g_a, c_out, 2.0, 16);
+
+    gw_uniforms u_disp = base;
+    configure_optics(&u_disp, 1.0f, 0.43f, 0.55f, -0.50f, 0.67f, 1.0f, 1.4f, 31.0f);
+    check_gpu_cpu_parity("dispersion_on", gpu, w, h, &u_disp, ov, atlas, g_b, c_out, 2.0, 16);
+    CHECK(img_region_rms(g_a, g_b, w, (int)l.track.x, (int)l.wave.y, (int)(l.track.x + l.track.w),
+                         (int)(l.wave.y + l.wave.h)) > 0.3);
+
+    gw_uniforms u_zero = base;
+    configure_optics(&u_zero, 1.0f, 0.43f, -0.45f, -0.55f, 0.70f, 1.0f, 0.95f, 0.0f);
+    check_gpu_cpu_parity("all_disabled", gpu, w, h, &u_zero, ov, atlas, g_a, c_out, 2.0, 16);
+
+    /* 3. Vulkan coherent light shift across lens, play orb, and water. */
+    float lxs[3] = {-0.70f, 0.0f, 0.70f};
+    double l_cx[3], o_cx[3], w_cx[3];
+    int lx = (int)base.params[GW_LENS][0], ly = (int)base.params[GW_LENS][1], lr = (int)base.params[GW_LENS][2];
+    int ox0 = (int)base.params[GW_PLAY_BOX][0], oy0 = (int)base.params[GW_PLAY_BOX][1];
+    int ox1 = ox0 + (int)base.params[GW_PLAY_BOX][2], oy1 = oy0 + (int)base.params[GW_PLAY_BOX][3];
+    for (int k = 0; k < 3; ++k) {
+        gw_uniforms uk = base;
+        configure_optics(&uk, 0.0f, 0.54f, lxs[k], -0.45f, 0.55f, 0.0f, 0.65f, 31.0f);
+        uk.params[GW_ENV_COLOR][3] = 1.85f;
+        gw_uniforms uk0 = uk;
+        uk0.params[GW_OPTICS_OVERRIDES][3] = 30.0f;
+        CHECK(gw_gpu_draw(gpu, w, h, &uk, NULL, 1, NULL, 1, g_a));
+        CHECK(gw_gpu_draw(gpu, w, h, &uk0, NULL, 1, NULL, 1, g_b));
+        for (size_t i = 0; i < (size_t)w * (size_t)h; ++i) {
+            for (int c = 0; c < 3; ++c) {
+                int d = (int)g_a[i * 4 + c] - (int)g_b[i * 4 + c];
+                g_c[i * 4 + c] = (uint8_t)(d > 0 ? d : 0);
+            }
+            g_c[i * 4 + 3] = 255u;
+        }
+        l_cx[k] = img_centroid_x(g_c, w, lx - lr, ly - lr, lx + lr, ly + lr, 8.0);
+        o_cx[k] = img_centroid_x(g_c, w, ox0, oy0, ox1, oy1, 8.0);
+        w_cx[k] = img_centroid_x(g_c, w, 20, (int)(0.58f * h), w - 20, (int)(0.73f * h), 4.0);
+    }
+    CHECK(l_cx[0] + 4.0 < l_cx[1] && l_cx[1] + 4.0 < l_cx[2]);
+    CHECK(o_cx[0] + 3.0 < o_cx[1] && o_cx[1] + 3.0 < o_cx[2]);
+    CHECK(w_cx[0] + 20.0 < w_cx[1] && w_cx[1] + 20.0 < w_cx[2]);
+
+    /* 4. Vulkan strict zero caustic energy outside [caustic_min_y, caustic_max_y] + all 5 ablation bits. */
+    gw_uniforms u_full = base;
+    u_full.params[GW_LENS][0] = 0.72f * (float)w;
+    u_full.params[GW_STATE][0] = 0.72f;
+    configure_optics(&u_full, 1.0f, 0.43f, 0.50f, -0.52f, 0.68f, 1.0f, 1.0f, 31.0f);
+    u_full.params[GW_WATER_CAUSTIC][0] = 0.54f;
+    u_full.params[GW_WATER_CAUSTIC][1] = 0.68f;
+    u_full.params[GW_WATER_CAUSTIC][3] = 1.60f;
+    CHECK(gw_gpu_draw(gpu, w, h, &u_full, NULL, 1, NULL, 1, g_a));
+    for (int bit = 0; bit < 5; ++bit) {
+        gw_uniforms u_ab = u_full;
+        u_ab.params[GW_OPTICS_OVERRIDES][3] = (float)(31 & ~(1 << bit));
+        CHECK(gw_gpu_draw(gpu, w, h, &u_ab, NULL, 1, NULL, 1, g_b));
+        double rms = img_region_rms(g_a, g_b, w, 0, 0, w, h);
+        CHECK(rms > 0.6 && rms < 120.0);
+        if (bit == 3) {
+            int cy0 = (int)floorf(0.54f * (float)h);
+            int cy1 = (int)ceilf(0.68f * (float)h);
+            CHECK(img_region_rms(g_a, g_b, w, 0, 0, w, cy0) == 0.0);
+            CHECK(img_region_rms(g_a, g_b, w, 0, cy1 + 1, w, h) == 0.0);
+            CHECK(img_region_rms(g_a, g_b, w, 20, cy0 + 3, w - 20, cy1 - 3) > 3.0);
+        }
+    }
+
+    free(atlas);
+    free(ov);
+    free(g_a);
+    free(g_b);
+    free(g_c);
+    free(c_out);
+    gw_gpu_close(gpu);
+}
+
 static void test_hidden_offscreen_and_validation(const uint8_t *art, bool window) {
     SDL_LogOutputFunction prev_fn = NULL;
     void *prev_ud = NULL;
@@ -463,6 +724,8 @@ static void test_hidden_offscreen_and_validation(const uint8_t *art, bool window
 
     if (window) {
         test_window(dev, art);
+    } else {
+        test_env_optics_and_parity(dev);
     }
     test_dirty_region_crops(dev, art);
     test_stale_recovery_and_invalid_rects(dev, art);

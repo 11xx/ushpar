@@ -13,7 +13,7 @@ metadata. The scene also determines which optical assembly is available.
 
 | Site | Kind | Properties |
 | --- | --- | --- |
-| scene | glasswave, groove, aurora or sleeve | motion, response, yaw, elevation, intensity, saturation, roughness, depth, quality, key, fill |
+| scene | glasswave, groove, aurora or sleeve | motion, response, yaw, elevation, intensity, saturation, roughness, depth, quality, key, fill, light_yaw, light_elev, light_r, light_g, light_b, highlight_gain, env_angle, env_blur, env_parallax, horizon, crop_u0, crop_v0, crop_scale, art_present, feature_mask |
 | cover | platter for Groove, print elsewhere | edge, tint, turn and geometry. The platter also uses brush, grooves, lamp, wear, rpm, gearing and friction. |
 | backdrop | silk for Aurora, haze or studio elsewhere | The silk reads relief, twist, light and dust. |
 | play | sphere or disc | amber, material and geometry |
@@ -23,9 +23,13 @@ metadata. The scene also determines which optical assembly is available.
 | queue | strip | mode, spacing, focus, edge and tint |
 | transport | controls | spread |
 
-Glasswave requires `water pool` with water, reflection and caustics,
-`wave fins` with bend, glow, ambient, direct, coupling, spread, chroma,
-thickness and density, and `lens crystal` with lens strength.
+Glasswave requires `water pool` with water, reflection, caustics,
+surface_mode, waterline, depth, meniscus, absorb_r, absorb_g, absorb_b,
+scatter, caustic_spread, caustic_min, caustic_max, caustic_gain and
+submerge_refract; `wave fins` with bend, glow, ambient, direct, coupling,
+spread, chroma, thickness and density; and `lens crystal` with lens, ior,
+dispersion, entry_exit, env_reflect, focal_x, focal_y, tint_r, tint_g,
+tint_b and transmit_gain.
 The seek target follows the host transport. Aurora requires `orbit halo`
 with radius, intensity and density. The other scenes omit these assemblies.
 Native code supplies the object shapes, drawing order, hit regions, input
@@ -72,6 +76,11 @@ range. Use these discrete settings and units for the special cases.
 | wave.ambient, wave.direct, wave.coupling, wave.spread | Independent gains (0–2) for continuous ambient twist, localized log-frequency drive (`40 * 400^u` Hz), delayed neighbor wave strength and neighbor propagation spread. |
 | wave.chroma, wave.thickness, wave.density | Fin color saturation (0–2), glass half-width multiplier (0.25–2) and filtered visual fin density multiplier (0.5–2). Lamp intensity stays steady regardless of audio level unless explicitly bound. |
 | scene.yaw, scene.elevation | Lamp angles in degrees. The trigonometry functions in expressions use radians. |
+| scene.light_yaw, scene.light_elev, scene.light_r/g/b, scene.highlight_gain | Shared directional key light azimuth/elevation (degrees), highlight RGB override (0–2) and specular gain (0–2) applied coherently across water, fins, lens and controls. |
+| scene.env_angle, scene.env_blur, scene.env_parallax, scene.horizon, scene.crop_u0/v0/scale, scene.art_present, scene.feature_mask | Environment dome rotation (degrees), 4-tap softness (0–1), far-field parallax (0–1), horizon Y (0–1), artwork crop window, artwork vs abstract dome switch and 5-bit optical feature mask (0–31). |
+| water.surface_mode, water.waterline, water.depth, water.meniscus, water.absorb_r/g/b, water.scatter, water.submerge_refract | Continuous blend from glossy obsidian floor (0) to visible wavy waterline (1), waterline Y (0.05–0.95), depth (0.05–4), meniscus gain (0–2), Beer-Lambert absorption RGB (0–4), scatter density (0–2) and submerged fin refraction (0–2). |
+| water.caustic_min, water.caustic_max, water.caustic_spread, water.caustic_gain | Strictly bounded normalized Y receiver band for caustics, spread (0–2) and gain (0–2). Caustic energy is zero outside `[caustic_min, caustic_max]`. |
+| lens.ior, lens.dispersion, lens.entry_exit, lens.env_reflect, lens.focal_x/y, lens.tint_r/g/b, lens.transmit_gain | Two-surface lens refraction index (1.0–1.8), RGB chromatic dispersion (0–2), entry/exit split (0–1), Fresnel environment reflection gain (0–2), focal offset (-0.5–0.5), deliberate transmission tint RGB (0–2) and transmission gain (0–2). |
 | scene.key, scene.fill | RGB bindings for the two light colors. Use the cover palette directly or mix with a constant. |
 | play.material | 0 default glass or plain disc, 1 titanium, 2 porcelain, 3 dark crystal |
 | queue.mode | 0 strip, 1 carousel. Spacing ranges from 0.7 to 1.35. Focus controls defocus on receding cards. |

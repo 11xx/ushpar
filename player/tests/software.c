@@ -1233,6 +1233,264 @@ static void bench_1080p(const char *dump_dir) {
     free(out);
 }
 
+static void fill_asymmetric_print_atlas(uint8_t *atlas) {
+    memset(atlas, 0, (size_t)GW_ART_W * (size_t)GW_ART_H * 4u);
+    for (int y = 0; y < GW_ART_SIDE; ++y) {
+        float v = ((float)y + 0.5f) / (float)GW_ART_SIDE;
+        uint8_t *dst = atlas + ((size_t)y * (size_t)GW_ART_W) * 4u;
+        for (int x = 0; x < GW_ART_SIDE; ++x) {
+            float u = ((float)x + 0.5f) / (float)GW_ART_SIDE;
+            float r = 10.0f + 8.0f * (1.0f - v);
+            float g = 28.0f + 16.0f * (1.0f - v);
+            float b = 52.0f + 26.0f * (1.0f - v);
+            float dx = u - 0.76f;
+            float dy = v - 0.24f;
+            float d = sqrtf(dx * dx + dy * dy);
+            float halo = exp2f(-(d / 0.22f) * (d / 0.22f));
+            r += 165.0f * halo;
+            g += 68.0f * halo;
+            b += 6.0f * halo;
+            if (d < 0.16f) {
+                float core = 1.0f - (d / 0.16f) * (d / 0.16f);
+                r = 252.0f + 3.0f * core;
+                g = 128.0f + 102.0f * core;
+                b = 20.0f + 56.0f * core;
+            }
+            dst[x * 4 + 0] = (uint8_t)fminf(fmaxf(r, 0.0f), 255.0f);
+            dst[x * 4 + 1] = (uint8_t)fminf(fmaxf(g, 0.0f), 255.0f);
+            dst[x * 4 + 2] = (uint8_t)fminf(fmaxf(b, 0.0f), 255.0f);
+            dst[x * 4 + 3] = 255u;
+        }
+    }
+}
+
+static void init_env_optics(gw_uniforms *u, float surface_mode, float waterline_y, float lx, float ly, float lz,
+                            float art_present, float mask) {
+    float len = sqrtf(lx * lx + ly * ly + lz * lz);
+    set_ext(u, GW_ENV_LIGHT, lx / len, ly / len, lz / len, 1.0f);
+    set_ext(u, GW_ENV_COLOR, 1.0f, 0.88f, 0.68f, 1.25f);
+    set_ext(u, GW_ENV_ARTWORK, 0.0f, 0.0f, 1.0f, 0.65f);
+    set_ext(u, GW_ENV_HORIZON, 0.42f, 0.0f, 0.20f, art_present);
+    set_ext(u, GW_WATER_SURFACE, surface_mode, waterline_y, 1.35f, 1.20f);
+    set_ext(u, GW_WATER_ABSORB, 1.35f, 0.42f, 0.20f, 0.65f);
+    set_ext(u, GW_WATER_CAUSTIC, 0.50f, 0.72f, 0.95f, 1.35f);
+    set_ext(u, GW_LENS_OPTICS, 1.50f, 0.95f, 0.60f, 1.20f);
+    set_ext(u, GW_LENS_TINT, 1.0f, 1.0f, 1.0f, 1.0f);
+    set_ext(u, GW_OPTICS_OVERRIDES, 0.0f, 0.0f, 1.25f, mask);
+}
+
+static double region_rms_diff(const uint8_t *a, const uint8_t *b, int w, int x0, int y0, int x1, int y1) {
+    double sum2 = 0.0;
+    size_t n = 0;
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            const uint8_t *pa = px_at(a, w, x, y);
+            const uint8_t *pb = px_at(b, w, x, y);
+            for (int c = 0; c < 3; ++c) {
+                double d = (double)pa[c] - (double)pb[c];
+                sum2 += d * d;
+                ++n;
+            }
+        }
+    }
+    return n ? sqrt(sum2 / (double)n) : 0.0;
+}
+
+static double bright_centroid_x(const uint8_t *img, int w, int x0, int y0, int x1, int y1, double thresh) {
+    double wx = 0.0, wsum = 0.0;
+    for (int y = y0; y < y1; ++y) {
+        for (int x = x0; x < x1; ++x) {
+            const uint8_t *p = px_at(img, w, x, y);
+            double lum = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+            if (lum > thresh) {
+                double wt = (lum - thresh) * (lum - thresh);
+                wx += (double)x * wt;
+                wsum += wt;
+            }
+        }
+    }
+    return wsum > 0.0 ? (wx / wsum) : 0.5 * (double)(x0 + x1);
+}
+
+static void test_env_optics_and_water_surface(void) {
+    const int w = 400, h = 225;
+    const size_t bytes = (size_t)w * (size_t)h * 4u;
+    uint8_t *atlas = malloc((size_t)GW_ART_W * (size_t)GW_ART_H * 4u);
+    uint8_t *a = malloc(bytes);
+    uint8_t *b = malloc(bytes);
+    uint8_t *c = malloc(bytes);
+    CHECK(atlas && a && b && c);
+    fill_asymmetric_print_atlas(atlas);
+
+    /* 1. Exact legacy compatibility when authored == 0 (params[165].w < 0.5). */
+    gw_uniforms u_leg, u_leg_mut;
+    build_scene(&u_leg, w, h, GW_GLASS);
+    u_leg_mut = u_leg;
+    init_env_optics(&u_leg_mut, 1.0f, 0.44f, 0.5f, -0.5f, 0.7f, 1.0f, 31.0f);
+    u_leg_mut.params[GW_ENV_LIGHT][3] = 0.0f;
+    CHECK(gw_software(w, h, &u_leg, NULL, atlas, a));
+    CHECK(gw_software(w, h, &u_leg_mut, NULL, atlas, b));
+    CHECK(memcmp(a, b, bytes) == 0);
+
+    /* 2. Move light direction independently -> coherent monotonic highlight shift on lens, play orb, and water. */
+    gw_uniforms u_light;
+    build_scene(&u_light, w, h, GW_GLASS);
+    u_light.params[GW_LENS][0] = 0.50f * (float)w;
+    u_light.params[GW_STATE][0] = 0.50f;
+    float lxs[3] = {-0.70f, 0.0f, 0.70f};
+    double lens_cx[3], orb_cx[3], water_cx[3];
+    int lx = (int)u_light.params[GW_LENS][0], ly = (int)u_light.params[GW_LENS][1], lr = (int)u_light.params[GW_LENS][2];
+    int ox0 = (int)u_light.params[GW_PLAY_BOX][0], oy0 = (int)u_light.params[GW_PLAY_BOX][1];
+    int ox1 = ox0 + (int)u_light.params[GW_PLAY_BOX][2], oy1 = oy0 + (int)u_light.params[GW_PLAY_BOX][3];
+    int wy0 = (int)(0.58f * (float)h), wy1 = (int)(0.73f * (float)h);
+    for (int k = 0; k < 3; ++k) {
+        gw_uniforms uk = u_light;
+        init_env_optics(&uk, 0.0f, 0.54f, lxs[k], -0.45f, 0.55f, 0.0f, 31.0f);
+        uk.params[GW_ENV_COLOR][3] = 1.85f;
+        /* Measure pure specular shift against bit-0-off baseline so fixed features cancel cleanly. */
+        gw_uniforms uk_no0 = uk;
+        uk_no0.params[GW_OPTICS_OVERRIDES][3] = 30.0f;
+        CHECK(gw_software(w, h, &uk, NULL, atlas, a));
+        CHECK(gw_software(w, h, &uk_no0, NULL, atlas, b));
+        for (size_t i = 0; i < (size_t)w * (size_t)h; ++i) {
+            for (int ch = 0; ch < 3; ++ch) {
+                int d = (int)a[i * 4 + ch] - (int)b[i * 4 + ch];
+                c[i * 4 + ch] = (uint8_t)(d > 0 ? d : 0);
+            }
+            c[i * 4 + 3] = 255u;
+        }
+        lens_cx[k] = bright_centroid_x(c, w, lx - lr, ly - lr, lx + lr, ly + lr, 8.0);
+        orb_cx[k] = bright_centroid_x(c, w, ox0, oy0, ox1, oy1, 8.0);
+        water_cx[k] = bright_centroid_x(c, w, 20, wy0, w - 20, wy1, 4.0);
+    }
+    CHECK(lens_cx[0] + 4.0 < lens_cx[1] && lens_cx[1] + 4.0 < lens_cx[2]);
+    CHECK(orb_cx[0] + 3.0 < orb_cx[1] && orb_cx[1] + 3.0 < orb_cx[2]);
+    CHECK(water_cx[0] + 20.0 < water_cx[1] && water_cx[1] + 20.0 < water_cx[2]);
+
+    /* 3. Move lens position independently -> reflected color inside lens changes & water contact patch follows. */
+    gw_uniforms u_lens_l, u_lens_r;
+    build_scene(&u_lens_l, w, h, GW_GLASS);
+    memset(u_lens_l.fins, 0, sizeof u_lens_l.fins); /* Isolate environment reflection & contact patch cleanly. */
+    u_lens_l.params[GW_LENS][0] = 0.22f * (float)w;
+    u_lens_l.params[GW_STATE][0] = 0.22f;
+    init_env_optics(&u_lens_l, 0.0f, 0.54f, -0.45f, -0.55f, 0.70f, 1.0f, 31.0f);
+    u_lens_r = u_lens_l;
+    u_lens_r.params[GW_LENS][0] = 0.78f * (float)w;
+    u_lens_r.params[GW_STATE][0] = 0.78f;
+    CHECK(gw_software(w, h, &u_lens_l, NULL, atlas, a));
+    CHECK(gw_software(w, h, &u_lens_r, NULL, atlas, b));
+    double warm_l = 0.0, warm_r = 0.0;
+    int lyl = (int)u_lens_l.params[GW_LENS][1], lrl = (int)(u_lens_l.params[GW_LENS][2] * 0.75f);
+    int lxl = (int)u_lens_l.params[GW_LENS][0], lxr = (int)u_lens_r.params[GW_LENS][0];
+    for (int dy = -lrl; dy <= lrl; ++dy) {
+        for (int dx = -lrl; dx <= lrl; ++dx) {
+            if (dx * dx + dy * dy > lrl * lrl) {
+                continue;
+            }
+            const uint8_t *pl = px_at(a, w, lxl + dx, lyl + dy);
+            const uint8_t *pr = px_at(b, w, lxr + dx, lyl + dy);
+            warm_l += (double)pl[0] - (double)pl[2];
+            warm_r += (double)pr[0] - (double)pr[2];
+        }
+    }
+    CHECK(warm_r > warm_l + 4000.0);
+    /* Water contact patch follows lens X from left to right. */
+    int py0 = (int)(0.54f * (float)h), py1 = (int)(0.64f * (float)h);
+    double patch_l = 0.0, patch_r = 0.0;
+    for (int y = py0; y < py1; ++y) {
+        for (int dx = -16; dx <= 16; ++dx) {
+            const uint8_t *pa_l = px_at(a, w, lxl + dx, y);
+            const uint8_t *pb_l = px_at(b, w, lxl + dx, y);
+            const uint8_t *pa_r = px_at(a, w, lxr + dx, y);
+            const uint8_t *pb_r = px_at(b, w, lxr + dx, y);
+            patch_l += ((double)pa_l[0] + pa_l[1] + pa_l[2]) - ((double)pb_l[0] + pb_l[1] + pb_l[2]);
+            patch_r += ((double)pb_r[0] + pb_r[1] + pb_r[2]) - ((double)pa_r[0] + pa_r[1] + pa_r[2]);
+        }
+    }
+    CHECK(patch_l > 800.0 && patch_r > 800.0);
+
+    /* 4. Move waterline & caustic receiver independently: occlusion, bent submerged fins, strict zero caustic outside band. */
+    gw_uniforms u_wl_hi, u_wl_lo;
+    build_scene(&u_wl_hi, w, h, GW_GLASS);
+    init_env_optics(&u_wl_hi, 1.0f, 0.40f, -0.45f, -0.55f, 0.70f, 1.0f, 31.0f);
+    u_wl_lo = u_wl_hi;
+    u_wl_lo.params[GW_WATER_SURFACE][1] = 0.54f;
+    CHECK(gw_software(w, h, &u_wl_hi, NULL, atlas, a));
+    CHECK(gw_software(w, h, &u_wl_lo, NULL, atlas, b));
+    /* Between y=0.42 and y=0.51, hi-waterline occludes/submerges fins whereas lo-waterline leaves them in air. */
+    CHECK(region_rms_diff(a, b, w, 20, (int)(0.42f * h), w - 20, (int)(0.51f * h)) > 10.0);
+
+    /* Bent submerged fin silhouettes: changing fin_submerge_refract shifts pixels below waterline, zero above. */
+    gw_uniforms u_sub0 = u_wl_hi, u_sub1 = u_wl_hi;
+    u_sub0.params[GW_OPTICS_OVERRIDES][2] = 0.0f;
+    u_sub1.params[GW_OPTICS_OVERRIDES][2] = 1.6f;
+    CHECK(gw_software(w, h, &u_sub0, NULL, atlas, a));
+    CHECK(gw_software(w, h, &u_sub1, NULL, atlas, b));
+    CHECK(region_rms_diff(a, b, w, 20, (int)(0.42f * h), w - 20, (int)(0.52f * h)) > 2.5);
+    CHECK(region_rms_diff(a, b, w, 0, 0, w, (int)(0.36f * h)) == 0.0);
+
+    /* Strict zero caustic energy outside [caustic_min_y, caustic_max_y]. */
+    gw_uniforms u_caust = u_wl_hi, u_nocaust = u_wl_hi;
+    set_ext(&u_caust, GW_WATER_CAUSTIC, 0.54f, 0.68f, 1.0f, 1.6f);
+    u_nocaust = u_caust;
+    u_nocaust.params[GW_OPTICS_OVERRIDES][3] = 23.0f; /* bit 3 disabled */
+    CHECK(gw_software(w, h, &u_caust, NULL, atlas, a));
+    CHECK(gw_software(w, h, &u_nocaust, NULL, atlas, b));
+    int c_y0 = (int)floorf(0.54f * (float)h);
+    int c_y1 = (int)ceilf(0.68f * (float)h);
+    CHECK(region_rms_diff(a, b, w, 0, 0, w, c_y0) == 0.0);
+    CHECK(region_rms_diff(a, b, w, 0, c_y1 + 1, w, h) == 0.0);
+    CHECK(region_rms_diff(a, b, w, 20, c_y0 + 3, w - 20, c_y1 - 3) > 3.0);
+
+    /* 5. Ablation check across ALL 5 feature_mask bits 0..4 independently + all-disabled control. */
+    gw_uniforms u_full;
+    build_scene(&u_full, w, h, GW_GLASS);
+    u_full.params[GW_LENS][0] = 0.72f * (float)w;
+    u_full.params[GW_STATE][0] = 0.72f;
+    init_env_optics(&u_full, 1.0f, 0.43f, 0.50f, -0.52f, 0.68f, 1.0f, 31.0f);
+    CHECK(gw_software(w, h, &u_full, NULL, atlas, a));
+    for (int bit = 0; bit < 5; ++bit) {
+        gw_uniforms u_ab = u_full;
+        u_ab.params[GW_OPTICS_OVERRIDES][3] = (float)(31 & ~(1 << bit));
+        CHECK(gw_software(w, h, &u_ab, NULL, atlas, b));
+        double rms = region_rms_diff(a, b, w, 0, 0, w, h);
+        CHECK(rms > 0.6 && rms < 120.0);
+    }
+    gw_uniforms u_zero = u_full;
+    u_zero.params[GW_OPTICS_OVERRIDES][3] = 0.0f;
+    CHECK(gw_software(w, h, &u_zero, NULL, atlas, b));
+    CHECK(region_rms_diff(a, b, w, 0, 0, w, h) > 5.0);
+
+    /* 6. Deliberate overrides: lens tint, focal offset, dispersion, abstract dome, and NULL atlas safety. */
+    gw_uniforms u_tint = u_full;
+    set_ext(&u_tint, GW_LENS_TINT, 1.6f, 0.45f, 0.35f, 1.25f);
+    CHECK(gw_software(w, h, &u_tint, NULL, atlas, b));
+    CHECK(region_rms_diff(a, b, w, (int)(0.72f * w) - lr, ly - lr, (int)(0.72f * w) + lr, ly + lr) > 5.0);
+    CHECK(region_rms_diff(a, b, w, 0, 0, 80, h) == 0.0);
+
+    gw_uniforms u_focal = u_full;
+    u_focal.params[GW_OPTICS_OVERRIDES][0] = 0.35f;
+    u_focal.params[GW_OPTICS_OVERRIDES][1] = -0.25f;
+    CHECK(gw_software(w, h, &u_focal, NULL, atlas, b));
+    CHECK(region_rms_diff(a, b, w, (int)(0.72f * w) - lr, ly - lr, (int)(0.72f * w) + lr, ly + lr) > 2.5);
+
+    gw_uniforms u_nodisp = u_full;
+    u_nodisp.params[GW_LENS_OPTICS][1] = 0.0f;
+    CHECK(gw_software(w, h, &u_nodisp, NULL, atlas, b));
+    CHECK(region_rms_diff(a, b, w, (int)(0.72f * w) - lr, ly - lr, (int)(0.72f * w) + lr, ly + lr) > 1.5);
+
+    /* Abstract dome fallback with NULL atlas must render cleanly without crashing. */
+    gw_uniforms u_nullart = u_full;
+    u_nullart.params[GW_ENV_HORIZON][3] = 1.0f;
+    CHECK(gw_software(w, h, &u_nullart, NULL, NULL, b));
+    check_all_opaque(b, w, h);
+
+    free(atlas);
+    free(a);
+    free(b);
+    free(c);
+}
+
 int main(int argc, char **argv) {
     const char *dump_dir = NULL;
     for (int i = 1; i < argc; ++i) {
@@ -1254,6 +1512,7 @@ int main(int argc, char **argv) {
     test_extreme_dimensions();
     test_determinism();
     test_fastpath_boundaries();
+    test_env_optics_and_water_surface();
     bench_1080p(dump_dir);
     printf("ALL SOFTWARE TESTS PASSED\n");
     return 0;

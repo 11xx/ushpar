@@ -178,10 +178,17 @@ typedef struct role {
 } role;
 static const role components[] = {
     {"scene", "glasswave sleeve groove aurora",
-     "motion response yaw elevation intensity saturation roughness depth quality", false},
-    {"water", "pool", "water reflection caustics", false},
+     "motion response yaw elevation intensity saturation roughness depth quality "
+     "light_yaw light_elev light_r light_g light_b highlight_gain "
+     "env_angle env_blur env_parallax horizon crop_u0 crop_v0 crop_scale art_present feature_mask",
+     false},
+    {"water", "pool",
+     "water reflection caustics surface_mode waterline depth meniscus "
+     "absorb_r absorb_g absorb_b scatter caustic_spread caustic_min caustic_max caustic_gain submerge_refract",
+     false},
     {"wave", "fins", "bend glow ambient direct coupling spread chroma thickness density", false},
-    {"lens", "crystal", "lens", false},
+    {"lens", "crystal",
+     "lens ior dispersion entry_exit env_reflect focal_x focal_y tint_r tint_g tint_b transmit_gain", false},
     {"cover", "print platter", "edge tint turn brush grooves lamp wear rpm gearing friction", true},
     {"play", "sphere disc", "amber material", true},
     {"volume", "bead", "edge tint", true},

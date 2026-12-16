@@ -71,6 +71,7 @@ typedef struct backdrop_key {
             float surface[3];
             float amber, finish;
             float contact_zw[2];
+            float palette[4][4];
             float modes[GW_MODES_COUNT][4];
             float fins[GW_LAYERS][GW_FINS][4];
         } glass;
@@ -643,6 +644,7 @@ static bool capture_backdrop_key(const gw_gpu *g, const draw_plan *plan, const g
         out->data.glass.amber = scene->params[65][0];
         out->data.glass.finish = scene->params[136][3];
         memcpy(out->data.glass.contact_zw, &scene->params[67][2], sizeof out->data.glass.contact_zw);
+        memcpy(out->data.glass.palette, &scene->params[129], sizeof out->data.glass.palette);
         memcpy(out->data.glass.modes, &scene->params[GW_MODES_START], sizeof out->data.glass.modes);
         memcpy(out->data.glass.fins, scene->fins, sizeof out->data.glass.fins);
         return true;
@@ -692,6 +694,7 @@ static bool backdrop_matches(const gw_gpu *g, const draw_plan *plan, const gw_un
                same_bytes(&k->data.glass.amber, &scene->params[65][0], sizeof k->data.glass.amber) &&
                same_bytes(&k->data.glass.finish, &scene->params[136][3], sizeof k->data.glass.finish) &&
                same_bytes(k->data.glass.contact_zw, &scene->params[67][2], sizeof k->data.glass.contact_zw) &&
+               same_bytes(k->data.glass.palette, &scene->params[129], sizeof k->data.glass.palette) &&
                same_bytes(k->data.glass.modes, &scene->params[GW_MODES_START], sizeof k->data.glass.modes) &&
                same_bytes(k->data.glass.fins, scene->fins, sizeof k->data.glass.fins);
     case BACKDROP_PRINT:

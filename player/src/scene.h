@@ -35,7 +35,17 @@ enum gw_param {
     GW_SLOTS, /* hover slot, press slot, volume enabled */
     GW_VOLUME_MATERIAL = 70, /* edge, tint, authored, unused */
     GW_MODES = 72, /* wave vector xy, phase, amplitude */
-    GW_WAVE_OPTICS = 164 /* fin thickness, fin density, fin chroma, authored flag */
+    GW_WAVE_OPTICS = 164, /* fin thickness, fin density, fin chroma, authored flag */
+    GW_ENV_LIGHT = 165, /* shared key light direction xyz, authored flag */
+    GW_ENV_COLOR = 166, /* shared highlight RGB override, highlight gain */
+    GW_ENV_ARTWORK = 167, /* distant artwork env crop u0/v0/scale, focal parallax */
+    GW_ENV_HORIZON = 168, /* horizon y norm, env angle rad, env blur mix, art present */
+    GW_WATER_SURFACE = 169, /* surface mode [0=obsidian,1=waterline], waterline y norm, depth, meniscus */
+    GW_WATER_ABSORB = 170, /* Beer-Lambert absorption RGB, deep scatter density */
+    GW_WATER_CAUSTIC = 171, /* bounded caustic receiver min_y/max_y, spread, gain */
+    GW_LENS_OPTICS = 172, /* refraction IOR, RGB dispersion, entry/exit ratio, env reflection gain */
+    GW_LENS_TINT = 173, /* transmitted glass tint RGB override, transmission gain */
+    GW_OPTICS_OVERRIDES = 174 /* lens focal offset xy, submerged fin refraction, feature_mask [0..31] */
 };
 /* All boxes are x,y,w,h in output pixels. Fins are three rows in order, front first.
  * Each contains center y, vertical radius and horizontal radius in physical pixels, and signed dx/dy. */

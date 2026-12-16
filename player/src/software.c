@@ -2473,6 +2473,8 @@ static bool gw_is_button_action(int action) {
            action == GW_SHUFFLE || action == GW_PREVIOUS || action == GW_FORWARD || action == GW_REPEAT;
 }
 
+#include "optics_cpu.h"
+
 bool gw_software(int w, int h, const gw_uniforms *u, const uint8_t *overlay, const uint8_t *atlas, uint8_t *out) {
     if (w <= 0 || h <= 0 || u == NULL || out == NULL) {
         return false;
@@ -2501,6 +2503,11 @@ bool gw_software(int w, int h, const gw_uniforms *u, const uint8_t *overlay, con
     const float style = gw_finite(u->params[GW_STATE][3], 0);
 #endif
     bool sleeve = style >= .5f;
+#if !defined(GW_SINGLE_STYLE) || GW_SINGLE_STYLE == GW_GLASS
+    if (!sleeve && gw_finite(u->params[GW_ENV_LIGHT][3], 0.0f) >= 0.5f) {
+        return gw_software_optics(w, h, u, overlay, atlas, out);
+    }
+#endif
 
     gw_rect wave_box = gw_read_rect(u, GW_WAVE_BOX);
     gw_rect track_box = gw_read_rect(u, GW_TRACK_BOX);

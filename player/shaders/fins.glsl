@@ -125,6 +125,13 @@ vec3 finLight(FinHit hit,vec2 p,int i,float pitch,vec3 dye,vec3 R,vec3 B,float F
     shell+=pearl*(.04+1.33*tip)*edge*(.1+streak);
     shell+=glint*tip*tip*(.22+.64*side)*(.22+poolLight);
     shell+=softbox(R,p.x)*(.12*F);
+    if(envAuthored()&&envHas(1)){
+        vec3 L=envLightDir();
+        vec3 rAlign=normalize(vec3(R.x,R.y,abs(R.z)));
+        float keySpec=pow(max(0.,dot(rAlign,L)),24.)*.52*envHighlightGain()*shimmer;
+        shell+=envLightColor()*keySpec;
+        shell+=envSample(R,p/max(vec2(1.),size))*(F*.26*clamp(params[172].w,0.,2.));
+    }
     shell+=pearl*sq(sq(streak))*peak(13.*(R.y+.13*R.x-.08))*spot*band*1.8*shimmer;
     shell+=glint*(.18+.84*strip)*(1.-escape);
     vec3 seam=tint*(.054+.083*streak)+glint*(.08*hit.backlight+.17*hit.rim+.83*hit.cap);
@@ -182,8 +189,9 @@ vec3 laminate(vec3 behind,vec2 p,int bank,vec3 dye,float pitch,int finCount,vec3
     return light+through*behind;
 }
 
-vec3 finsAt(vec2 p,vec3 bg){
-    if(p.x<0.||p.x>size.x||p.y<field.y-1.||p.y>rule.y)return bg;
+vec3 finsAtUnclipped(vec2 p,vec3 bg){
+    float maxY=envAuthored()?max(rule.y,envWaterlinePx(p.x)+.45*field.w):rule.y;
+    if(p.x<0.||p.x>size.x||p.y<field.y-1.||p.y>maxY)return bg;
     vec3 opt=waveOptics();
     float foot=waveFootprint();
     int finCount=int(round(190.*opt.y));
@@ -197,4 +205,14 @@ vec3 finsAt(vec2 p,vec3 bg){
     vec3 glow=dye*(.002+.065*sun+.019*cool)*bell(d*7.2);
     glow*=params[137].z==0.?1.:params[137].y;
     return laminate(bg+glow,p,0,dye,pitch,finCount,opt,foot)+glow*.13;
+}
+
+vec3 finsAt(vec2 p,vec3 bg){
+    if(!envAuthored())return finsAtUnclipped(p,bg);
+    float sm=envSurfaceMode();
+    if(sm<=1e-4)return finsAtUnclipped(p,bg);
+    float surfY=envWaterlinePx(p.x);
+    float airMask=mix(1.,1.-smoothstep(-1.5,1.5,p.y-surfY),sm);
+    if(airMask<=1e-4)return bg;
+    return mix(bg,finsAtUnclipped(p,bg),airMask);
 }

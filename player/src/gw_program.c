@@ -286,6 +286,38 @@ static void objects(gw_uniforms *u, gw_evaluation e) {
     }
     put(v[140], (float)lenses, (float)knobs, 0, 0);
 }
+static bool has_prop(const gw_program *p, const char *site, const char *key) {
+    int index = usp_find_site(p, site);
+    return index >= 0 && (usp_find_param(p, index, key) >= 0 || usp_find_binding(p, index, key) >= 0);
+}
+static bool has_env_optics(const gw_program *p) {
+    static const char *const scene_keys[] = {"light_yaw",    "light_elev",  "light_r",     "light_g",
+                                             "light_b",      "highlight_gain", "env_angle", "env_blur",
+                                             "env_parallax", "horizon",     "crop_u0",     "crop_v0",
+                                             "crop_scale",   "art_present", "feature_mask"};
+    static const char *const water_keys[] = {"surface_mode", "waterline",     "depth",        "meniscus",
+                                             "absorb_r",     "absorb_g",      "absorb_b",     "scatter",
+                                             "caustic_spread", "caustic_min", "caustic_max",  "caustic_gain",
+                                             "submerge_refract"};
+    static const char *const lens_keys[] = {"ior",      "dispersion", "entry_exit", "env_reflect", "focal_x",
+                                            "focal_y",  "tint_r",     "tint_g",     "tint_b",      "transmit_gain"};
+    for (size_t i = 0; i < sizeof scene_keys / sizeof scene_keys[0]; ++i) {
+        if (has_prop(p, "scene", scene_keys[i])) {
+            return true;
+        }
+    }
+    for (size_t i = 0; i < sizeof water_keys / sizeof water_keys[0]; ++i) {
+        if (has_prop(p, "water", water_keys[i])) {
+            return true;
+        }
+    }
+    for (size_t i = 0; i < sizeof lens_keys / sizeof lens_keys[0]; ++i) {
+        if (has_prop(p, "lens", lens_keys[i])) {
+            return true;
+        }
+    }
+    return false;
+}
 static void optics(gw_uniforms *u, gw_evaluation e) {
     objects(u, e);
     float (*v)[4] = u->params;
@@ -293,7 +325,8 @@ static void optics(gw_uniforms *u, gw_evaluation e) {
     float degree = (float)(SDL_PI_D / 180.);
     put(v[121], gain(e, "cover", "brush"), gain(e, "cover", "grooves"), gain(e, "cover", "lamp"),
         gain(e, "cover", "wear"));
-    tint(v[122], light(e, "key", "warm"), gain(e, "scene", "intensity"));
+    usp_expr_rgb key_rgb = light(e, "key", "warm");
+    tint(v[122], key_rgb, gain(e, "scene", "intensity"));
     tint(v[123], light(e, "fill", "cool"), gain(e, "scene", "saturation"));
     put(v[124], gw_scalar(e, "scene", "yaw", 0) * degree, gw_scalar(e, "scene", "elevation", 38) * degree,
         gain(e, "scene", "roughness"), gain(e, "scene", "depth"));
@@ -313,6 +346,76 @@ static void optics(gw_uniforms *u, gw_evaluation e) {
     put(v[137], gain(e, "wave", "bend"), gain(e, "wave", "glow"), 1, 0);
     put(v[GW_WAVE_OPTICS], clampf(gw_scalar(e, "wave", "thickness", 1), .25f, 2.f),
         clampf(gw_scalar(e, "wave", "density", 1), .5f, 2.f), gain(e, "wave", "chroma"), 1);
+    if (!has_env_optics(e.p)) {
+        memset(v[GW_ENV_LIGHT], 0, (size_t)(GW_OPTICS_OVERRIDES - GW_ENV_LIGHT + 1) * sizeof v[0]);
+        return;
+    }
+    float lyaw = has_prop(e.p, "scene", "light_yaw") ? gw_scalar(e, "scene", "light_yaw", 0.f)
+                                                     : gw_scalar(e, "scene", "yaw", 0.f);
+    float lelev = has_prop(e.p, "scene", "light_elev") ? gw_scalar(e, "scene", "light_elev", 38.f)
+                                                       : gw_scalar(e, "scene", "elevation", 38.f);
+    float el = clampf(lelev, 2.f, 88.f) * degree;
+    float az = -2.25f + lyaw * degree;
+    put(v[GW_ENV_LIGHT], cosf(el) * cosf(az), cosf(el) * sinf(az), sinf(el), 1.f);
+    float lr = has_prop(e.p, "scene", "light_r") ? clampf(gw_scalar(e, "scene", "light_r", 1.f), 0.f, 2.f)
+                                                 : clampf(.55f + .45f * (float)key_rgb.r, 0.f, 2.f);
+    float lg = has_prop(e.p, "scene", "light_g") ? clampf(gw_scalar(e, "scene", "light_g", .93f), 0.f, 2.f)
+                                                 : clampf(.55f * .93f + .45f * (float)key_rgb.g, 0.f, 2.f);
+    float lb = has_prop(e.p, "scene", "light_b") ? clampf(gw_scalar(e, "scene", "light_b", .84f), 0.f, 2.f)
+                                                 : clampf(.55f * .84f + .45f * (float)key_rgb.b, 0.f, 2.f);
+    put(v[GW_ENV_COLOR], lr, lg, lb, clampf(gw_scalar(e, "scene", "highlight_gain", 1.f), 0.f, 2.f));
+    put(v[GW_ENV_ARTWORK], clampf(gw_scalar(e, "scene", "crop_u0", 0.f), 0.f, 1.f),
+        clampf(gw_scalar(e, "scene", "crop_v0", 0.f), 0.f, 1.f),
+        clampf(gw_scalar(e, "scene", "crop_scale", 1.f), .1f, 1.f),
+        clampf(gw_scalar(e, "scene", "env_parallax", .45f), 0.f, 1.f));
+    float h = v[GW_SIZE][1];
+    float scale = v[GW_SIZE][2] > 0.f ? v[GW_SIZE][2] : 1.f;
+    float track_y = v[GW_TRACK_BOX][1];
+    float footer_y = v[GW_FOOTER_BOX][1];
+    float wave_h = v[GW_WAVE_BOX][3];
+    float line_y = v[GW_INFO][0];
+    float sm = clampf(gw_scalar(e, "water", "surface_mode", 0.f), 0.f, 1.f);
+    float def_horizon = (h > 1.f && line_y > 0.f) ? clampf(line_y / h, .05f, .95f) : .44f;
+    float def_waterline = (h > 1.f && track_y > 0.f) ? clampf(track_y / h, .10f, .92f) : .54f;
+    if (sm > 1e-4f && h > 1.f && line_y > 0.f && wave_h > 1.f) {
+        float focus_wl = clampf((line_y + .14f * wave_h) / h, .10f, .92f);
+        def_waterline += (focus_wl - def_waterline) * sm;
+    }
+    float def_cmin = (h > 1.f && track_y > 0.f) ? clampf((track_y - .12f * wave_h) / h, .05f, .90f) : .50f;
+    if (sm > 1e-4f) {
+        float wl_cmin = clampf(def_waterline + .01f, .05f, .90f);
+        def_cmin += (wl_cmin - def_cmin) * sm;
+    }
+    float def_cmax =
+        (h > 1.f && footer_y > track_y) ? clampf((footer_y - 4.f * scale) / h, def_cmin + .04f, .98f) : .75f;
+    float env_angle = clampf(gw_scalar(e, "scene", "env_angle", 0.f) * degree, -(float)SDL_PI_D, (float)SDL_PI_D);
+    float art_present = has_prop(e.p, "scene", "art_present")
+                            ? clampf(gw_scalar(e, "scene", "art_present", 1.f), 0.f, 1.f)
+                            : (v[GW_FLAGS][0] > .5f ? 1.f : 0.f);
+    put(v[GW_ENV_HORIZON], clampf(gw_scalar(e, "scene", "horizon", def_horizon), 0.f, 1.f), env_angle,
+        clampf(gw_scalar(e, "scene", "env_blur", .35f), 0.f, 1.f), art_present);
+    put(v[GW_WATER_SURFACE], sm, clampf(gw_scalar(e, "water", "waterline", def_waterline), .05f, .95f),
+        clampf(gw_scalar(e, "water", "depth", 1.f), .05f, 4.f),
+        clampf(gw_scalar(e, "water", "meniscus", .85f), 0.f, 2.f));
+    put(v[GW_WATER_ABSORB], clampf(gw_scalar(e, "water", "absorb_r", .85f), 0.f, 4.f),
+        clampf(gw_scalar(e, "water", "absorb_g", .38f), 0.f, 4.f),
+        clampf(gw_scalar(e, "water", "absorb_b", .22f), 0.f, 4.f),
+        clampf(gw_scalar(e, "water", "scatter", .45f), 0.f, 2.f));
+    float cmin = clampf(gw_scalar(e, "water", "caustic_min", def_cmin), 0.f, 1.f);
+    float cmax = clampf(gw_scalar(e, "water", "caustic_max", def_cmax), 0.f, 1.f);
+    put(v[GW_WATER_CAUSTIC], cmin, cmax, clampf(gw_scalar(e, "water", "caustic_spread", 1.f), 0.f, 2.f),
+        clampf(gw_scalar(e, "water", "caustic_gain", 1.f), 0.f, 2.f));
+    put(v[GW_LENS_OPTICS], clampf(gw_scalar(e, "lens", "ior", 1.48f), 1.f, 1.8f),
+        clampf(gw_scalar(e, "lens", "dispersion", .65f), 0.f, 2.f),
+        clampf(gw_scalar(e, "lens", "entry_exit", .55f), 0.f, 1.f),
+        clampf(gw_scalar(e, "lens", "env_reflect", 1.f), 0.f, 2.f));
+    put(v[GW_LENS_TINT], clampf(gw_scalar(e, "lens", "tint_r", 1.f), 0.f, 2.f),
+        clampf(gw_scalar(e, "lens", "tint_g", 1.f), 0.f, 2.f), clampf(gw_scalar(e, "lens", "tint_b", 1.f), 0.f, 2.f),
+        clampf(gw_scalar(e, "lens", "transmit_gain", 1.f), 0.f, 2.f));
+    put(v[GW_OPTICS_OVERRIDES], clampf(gw_scalar(e, "lens", "focal_x", 0.f), -.5f, .5f),
+        clampf(gw_scalar(e, "lens", "focal_y", 0.f), -.5f, .5f),
+        clampf(gw_scalar(e, "water", "submerge_refract", 1.f), 0.f, 2.f),
+        floorf(clampf(gw_scalar(e, "scene", "feature_mask", 31.f), 0.f, 31.f) + .5f));
 }
 bool gw_apply_optics(gw_uniforms *u, const gw_program *p, const usp_expr_value *signals, usp_error *err) {
     return gw_apply_captured_optics(u, p, signals, NULL, err);

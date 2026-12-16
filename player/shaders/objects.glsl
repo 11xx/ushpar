@@ -102,14 +102,18 @@ vec3 playGlass(vec2 p,vec3 bg){
     glass+=gold*.39*pulse*bell((r-age*4.)*12.);
     float neutral=dot(glass,vec3(.213,.715,.072));
     glass=mix(vec3(.89,.96,1.)*neutral,glass,sat(gain));
+    if(envAuthored()&&envHas(1)){
+        vec3 L=envLightDir();
+        vec3 H=normalize(L+vec3(0.,0.,1.));
+        float ndh=max(0.,dot(n,H));
+        float sp=(pow(ndh,56.)*1.15+pow(ndh,12.)*.18)*envHighlightGain();
+        float fOrb=.04+.96*pow5(1.-n.z);
+        vec3 envR=envSample(normalize(vec3(reflection.xy,-max(.15,abs(reflection.z)))),center/max(vec2(1.),size));
+        glass+=envLightColor()*sp+envR*(fOrb*.30*clamp(params[172].w,0.,2.));
+    }
     return mix(halo,glass,smoothstep(-.78,.78,(1.-r)*radius));
 }
 
-vec3 printAt(int i,vec2 uv){
-    vec2 corner=vec2(i%3,i/3);
-    vec3 c=textureLod(albums,(corner+clamp(uv,vec2(.0014),vec2(.9986)))/vec2(3.,2.),0.).rgb;
-    return c*c;
-}
 vec3 sleeve(vec2 p,vec3 bg,vec4 b,int i){
     if(b.z<=0.)return bg;
     float sz=b.z;
@@ -236,6 +240,13 @@ vec3 volumeGlass(vec2 p,vec3 bg){
         body+=tint*vec3(1.,.42,.11)*peak((r-.9)*18.)*sq(q.x)*1.18;
         body+=edge*pearl*1.36*bell((q.x-.72)*11.)*bell((q.y+.41)*7.);
         body+=edge*pearl*.87*bell((q.x+.8)*10.)*bell(q.y*10.);
+        if(envAuthored()&&envHas(1)){
+            vec3 L=envLightDir();
+            vec3 H=normalize(L+vec3(0.,0.,1.));
+            float ndh=max(0.,dot(n,H));
+            float sp=(pow(ndh,48.)*1.05+pow(ndh,10.)*.16)*envHighlightGain();
+            body+=envLightColor()*sp;
+        }
         c=mix(c,body,smoothstep(-.8,.8,(1.-r)*radius));
     }
     return mix(bg,c,params[68].z>.5?1.:.29);

@@ -303,6 +303,99 @@ static void roundtrip(gw_style style, bool custom, SDL_GPUDevice *device, bool e
     free(clean);
 }
 
+static const char optics_design[] = "ushpar 1 player optics_fixture\n"
+                                    "title Optics\n"
+                                    "version 1\n"
+                                    "require transport\n"
+                                    "site scene glasswave\n"
+                                    "  param light_yaw -35 -180 180\n"
+                                    "  param light_elev 42 2 88\n"
+                                    "  param highlight_gain 1.25 0 2\n"
+                                    "  param env_angle 0 -180 180\n"
+                                    "  param env_blur 0.25 0 1\n"
+                                    "  param env_parallax 0.65 0 1\n"
+                                    "  bind key = warm\n"
+                                    "  bind fill = cool\n"
+                                    "site water pool\n"
+                                    "  param surface_mode 0 0 1\n"
+                                    "  param waterline 0.46 0.1 0.9\n"
+                                    "  param depth 1.2 0.05 4\n"
+                                    "  param meniscus 1.1 0 2\n"
+                                    "  param absorb_r 1.2 0 4\n"
+                                    "  param absorb_g 0.42 0 4\n"
+                                    "  param absorb_b 0.22 0 4\n"
+                                    "  param caustic_min 0.50 0 1\n"
+                                    "  param caustic_max 0.72 0 1\n"
+                                    "  param caustic_spread 1.0 0 2\n"
+                                    "  param caustic_gain 1.3 0 2\n"
+                                    "site wave fins\n"
+                                    "site lens crystal\n"
+                                    "  param ior 1.50 1 1.8\n"
+                                    "  param dispersion 0.85 0 2\n"
+                                    "  param entry_exit 0.60 0 1\n"
+                                    "  param env_reflect 1.15 0 2\n"
+                                    "  param focal_x 0 -0.5 0.5\n"
+                                    "  param focal_y 0 -0.5 0.5\n"
+                                    "  param tint_r 1.0 0 2\n"
+                                    "  param tint_g 1.0 0 2\n"
+                                    "  param tint_b 1.0 0 2\n"
+                                    "  param transmit_gain 1.0 0 2\n"
+                                    "site play sphere\n"
+                                    "site cover print\n"
+                                    "site volume bead\n"
+                                    "site title text\n"
+                                    "site byline text\n"
+                                    "site timeline ruler\n"
+                                    "site queue strip\n"
+                                    "site backdrop haze\n"
+                                    "site transport controls\n";
+
+static void roundtrip_optics(SDL_GPUDevice *device) {
+    size_t count;
+    const usp_signal *signals = gw_signals(&count);
+    usp_error error = {0};
+    usp_editor *editor =
+        usp_editor_open(optics_design, sizeof optics_design - 1, signals, count, gw_validate, NULL, &error);
+    gw_host host = {.device = device};
+    gw_view *view = gw_open_on(NULL, GW_GLASS, false, &host);
+    CHECK(view && editor && gw_activate(view, usp_editor_program(editor), &error));
+    uint8_t *clean = malloc(BYTES);
+    uint8_t *out = malloc(BYTES);
+    uint8_t *patched = malloc(BYTES);
+    CHECK(clean && out && patched);
+    gw_target target = draw_sample(view, false, false, out);
+    CHECK(gw_capture(view, clean, WIDTH, HEIGHT));
+    CHECK(gw_replay_save("optpin", view, editor, &target, .5f, .5f, &error));
+    gw_close(view);
+
+    gw_replay *r = gw_replay_open("optpin.replay", &error);
+    CHECK(r);
+    gw_gpu *gpu = device ? gw_gpu_open_on(NULL, device) : NULL;
+    CHECK(!device || gpu);
+    /* Re-rendering with captured uniforms AND re-evaluating optics_design must match bit-for-bit! */
+    CHECK(gw_replay_render(r, gpu, NULL, out, &error));
+    check_pixels(r, clean, out);
+    CHECK(gw_replay_render(r, gpu, usp_editor_program(editor), out, &error));
+    check_pixels(r, clean, out);
+
+    /* Patching water.surface_mode (0 -> 1) and scene.light_yaw (-35 -> 65) updates replay visibly. */
+    usp_edit edits[2] = {
+        {.site = "water", .name = "surface_mode", .param = {.expected = 0.0, .value = 1.0}},
+        {.site = "scene", .name = "light_yaw", .param = {.expected = -35.0, .value = 65.0}},
+    };
+    CHECK(usp_editor_apply(editor, usp_editor_revision(editor), edits, 2, NULL, &error));
+    CHECK(gw_replay_render(r, gpu, usp_editor_program(editor), patched, &error));
+    CHECK(memcmp(clean, patched, BYTES) != 0);
+
+    gw_gpu_close(gpu);
+    gw_replay_close(r);
+    usp_editor_close(editor);
+    CHECK(!unlink("optpin.ush") && !unlink("optpin.replay.json") && !unlink("optpin.replay"));
+    free(clean);
+    free(out);
+    free(patched);
+}
+
 int main(int argc, char **argv) {
     bool vulkan = argc == 2 && !strcmp(argv[1], "--gpu");
     bool fixture = argc == 3 && !strcmp(argv[1], "--fixture");
@@ -327,6 +420,7 @@ int main(int argc, char **argv) {
     }
     roundtrip(GW_GLASS, true, device, false);
     roundtrip(GW_GROOVE, false, device, true);
+    roundtrip_optics(device);
     if (device) {
         SDL_DestroyGPUDevice(device);
     }
