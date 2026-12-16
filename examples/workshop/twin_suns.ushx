@@ -1,0 +1,67 @@
+ushpar 1 player twin_suns
+title Twin Suns
+version 1
+require covers
+prefer spectrum
+prefer vulkan
+
+site backdrop silk
+  param relief 1.14 0 2
+  bind twist = .38 + solar.dial.angle * 1.24
+  bind light = .63 + lunar.dial.angle * .87
+  param dust .94 0 2
+
+site cover print
+  param edge 1.28 0 2
+  param tint 1.6 0 2
+  param turn -6 -30 30
+  param scale .94 .65 1.2
+  param x 0 -320 320
+  param y 0 -220 220
+
+site scene aurora
+  param motion .86 0 2
+  param response .78 0 2
+  bind yaw = (solar.dial.angle - lunar.dial.angle) * 135
+  param elevation 36 2 88
+  param intensity 1.1 0 2
+  param saturation 1.18 0 2
+  param roughness .78 0 2
+  param depth 1 0 2
+  param quality 0 0 3
+  bind key = mix(#ffad35, warm, .74)
+  bind fill = mix(#70dfff, cool, .68)
+
+site orbit halo
+  bind radius = .89 + lunar.dial.angle * .32
+  param intensity 1.3 0 2
+  param density 1 0 2
+site title text
+  param scale 1 .65 1.45
+site byline text
+  param scale 1 .65 1.45
+site queue strip
+  param mode 1 0 1
+  param edge 1.22 0 2
+  param tint 1.28 0 2
+  param focus 1.18 0 2
+  param spacing 1.29 .7 1.35
+
+use deck playback
+expose deck.button as play
+expose deck.volume as volume
+expose deck.band as transport
+expose deck.rule as timeline
+override deck.button.material = 3
+
+use solar orbit
+use lunar orbit
+expose solar.dial as silk_twist
+expose lunar.dial as starlight
+override solar.main.glass.lens = 1.38 + .6 * bass
+override lunar.main.glass.lens = 1.38 + .6 * treble
+override solar.dial.angle = .4
+override lunar.dial.angle = .66
+override lunar.dial.cx = portrait ? width * .887 : width * .5 + dp * 516
+override lunar.main.glass.cx = width * (portrait ? .89 - .23 * lunar.dial.angle : .87 - .29 * lunar.dial.angle)
+override lunar.moon.glass.cx = width * (portrait ? .91 : .90 - .2 * lunar.dial.angle)

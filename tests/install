@@ -98,4 +98,9 @@ cp host.c host.cpp
 relocated/bin/ushpar-player --source glasswave.ushpack --cpu --size 320x180 --shot author.png
 relocated/bin/ushpar-listen --style glasswave --cpu --size 320x180 --shot built-in.png
 cmp author.png built-in.png
+workshop=relocated/share/ushpar/examples/workshop
+relocated/bin/ushpar-compose build "$workshop/riptide.ushx" -L "$workshop/instruments.ushc" -o pool
+"$tool" unpack pool/riptide.ushpack | cmp - pool/riptide.ush
+relocated/bin/ushpar-player --source pool/riptide.ushpack --cpu --size 720x1280 --shot pool.png
+test -s pool.png
 echo "Relocatable SDK, renderer-free C clients, C/C++ hosts and installed player checks passed"

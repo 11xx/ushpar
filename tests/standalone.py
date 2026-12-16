@@ -97,6 +97,19 @@ def test(args, work):
             if source == package:
                 images(args, exe, source, style, 240, 412, "0.5")
 
+    workshop = ROOT / "examples/workshop"
+    for name, style in (("twin_suns", "aurora"), ("riptide", "glasswave")):
+        run(args.sdk / "ushpar-compose", "build", workshop / f"{name}.ushx",
+            "-L", workshop / "instruments.ushc", "-o", work / name)
+        source = work / name / f"{name}.ushpack"
+        exe = work / name / "player"
+        report = json.loads(run(*tool, source, "-o", exe).stdout)
+        assert report["style"] == style and report["loupe"]
+        assert "gw_loupe" in symbols(exe)
+        images(args, exe, source, style, 512, 288)
+        if args.gpu:
+            images(args, exe, source, style, 360, 640, "0.5")
+
     # A source and its package must produce identical code even in separate scratch directories.
     exe = work / package.stem
     packaged = exe.read_bytes()

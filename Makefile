@@ -65,11 +65,14 @@ check-sdk: $(addprefix $(OUT)/test-,$(CHECKS))
 	$(OUT)/baked-runtime
 check: check-sdk check-cli check-player check-gishur check-console
 .PHONY: cli player check-cli check-player check-gpu
-cli: $(OUT)/ushpar
+cli: $(OUT)/ushpar $(OUT)/ushpar-compose
+$(OUT)/ushpar-compose: tools/compose.py | $(OUT)
+	install -m755 $< $@
 $(OUT)/ushpar: tools/ushpar.c $(OUT)/schema.o $(AUTHOR) $(RUNTIME) $(OUT)/package.o
 	$(CC) $(FLAGS) $(shell pkg-config --cflags json-c) $^ $(shell pkg-config --libs json-c) $(LDLIBS) -o $@
 check-cli: cli plans
 	python3 -IB tests/cli.py $(abspath $(OUT)/ushpar)
+	python3 -IB tests/compose.py $(abspath $(OUT)/ushpar-compose)
 player: sdk plans
 	$(MAKE) -C player $(PLAYER_ARGS) all
 check-player: player
@@ -88,6 +91,7 @@ install-sdk: sdk
 	install -m644 $(SDK_LIBS:%=pkgconfig/%.pc) "$(DEST)/lib/pkgconfig"
 install-cli: cli
 	install -Dm755 $(OUT)/ushpar "$(DEST)/bin/ushpar"
+	install -Dm755 $(OUT)/ushpar-compose "$(DEST)/bin/ushpar-compose"
 install-player: install-sdk player
 	install -d "$(DEST)/include/ushpar/player" "$(DEST)/share/ushpar/designs" "$(DEST)/share/ushpar/examples"
 	install -m644 $(PLAYER_HEADERS:%=player/src/%) "$(DEST)/include/ushpar/player"
@@ -97,6 +101,8 @@ install-player: install-sdk player
 	install -Dm755 $(PLAYER_OUT)/ushpar-player "$(DEST)/bin/ushpar-player"
 	install -m644 $(DESIGNS) "$(DEST)/share/ushpar/designs"
 	install -m644 examples/loupe.ush examples/orrery.ush "$(DEST)/share/ushpar/examples"
+	install -d "$(DEST)/share/ushpar/examples/workshop"
+	install -m644 examples/workshop/*.ushc examples/workshop/*.ushx "$(DEST)/share/ushpar/examples/workshop"
 	install -Dm644 player/vendor/SLEEVE-UNLICENSE "$(DEST)/share/licenses/ushpar/SLEEVE-UNLICENSE"
 install: install-cli install-player install-gishur
 check-install: all

@@ -1,0 +1,72 @@
+ushpar 1 player riptide
+title Riptide
+version 1
+require covers
+prefer spectrum
+prefer vulkan
+
+site scene glasswave
+  bind motion = 2 * slow.dial.angle
+  bind response = 2 * live.dial.angle
+  param yaw -12 -180 180
+  param elevation 32 2 88
+  param intensity 1.3 0 2
+  param saturation 1.48 0 2
+  param roughness .82 0 2
+  param depth 1.22 0 2
+  param quality 0 0 3
+  bind key = mix(#ff8a26, warm, .08)
+  bind fill = mix(#25e2ff, cool, .07)
+
+site backdrop haze
+site water pool
+  param water 1.15 0 2
+  param reflection 1.39 0 2
+  param caustics 1.2 0 2
+site wave fins
+  param bend 1.2 0 2
+  param glow 1.4 0 2
+site lens crystal
+  param lens 1.28 0 2
+site cover print
+  param edge 1.25 0 2
+  param tint 1.1 0 2
+  param turn 0 -30 30
+  param scale 1 .65 1.45
+site title text
+  param scale 1 .65 1.45
+site byline text
+  param scale 1 .65 1.45
+site queue strip
+  param mode 0 0 1
+  param edge 1.32 0 2
+  param tint 1.1 0 2
+
+use deck playback
+expose deck.button as play
+expose deck.volume as volume
+expose deck.band as transport
+expose deck.rule as timeline
+override deck.button.amber = 1.2
+
+use slow orbit
+use live orbit
+expose slow.dial as drift_speed
+expose live.dial as music_depth
+override slow.dial.angle = .71
+override live.dial.angle = .26
+override live.dial.cx = portrait ? width * .887 : width * .5 + dp * 516
+override slow.dial.cy = portrait ? dp * 248 : height - dp * 327.5
+override live.dial.cy = portrait ? dp * 248 : height - dp * 327.5
+override slow.main.glass.cx = width * (.08 + .2 * slow.dial.angle)
+override live.main.glass.cx = width * (.92 - .2 * live.dial.angle)
+override slow.main.glass.cy = height * (portrait ? .48 : .367)
+override live.main.glass.cy = height * (portrait ? .48 : .367)
+override slow.main.glass.size = dp * (portrait ? 85 : 107)
+override live.main.glass.size = dp * (portrait ? 85 : 107)
+override slow.moon.glass.cx = width * (.08 + .13 * slow.dial.angle)
+override live.moon.glass.cx = width * (.92 - .13 * live.dial.angle)
+override slow.moon.glass.cy = height * (portrait ? .53 : .421)
+override live.moon.glass.cy = height * (portrait ? .53 : .421)
+override slow.moon.glass.size = dp * 37
+override live.moon.glass.size = dp * 37

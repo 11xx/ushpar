@@ -1,0 +1,59 @@
+// A single glass with an independently editable rim.
+component optic
+  require crystal
+  site glass crystal
+    bind lens = 1.6
+    param rim 1.35 0 2
+    param dispersion 1.15 0 2
+    param tint 0.84 0 2
+    param x 0 -200 200
+    param y 0 -200 200
+    param scale 1 .55 1.5
+    bind size = dp * (portrait ? 118 : 192)
+    bind cx = width * .25
+    bind cy = height * .33
+end
+
+// The local path dial.angle belongs to this instance, even in a nested use.
+component orbit
+  require knobs
+  site dial knob
+    param angle .52 0 1
+    param brush 1.25 0 2
+    param x 0 -200 200
+    param y 0 -200 200
+    param scale 1 .7 1.6
+    bind cx = portrait ? width * .113 : width * .5 - dp * 516
+    bind cy = portrait ? height * .445 : height - dp * 327.5
+    bind size = dp * (portrait ? 95 : 98)
+  use main optic
+  use moon optic
+  override main.glass.cx = width * (portrait ? .11 + .23 * dial.angle : .13 + .29 * dial.angle)
+  override main.glass.cy = height * (portrait ? .18 : .30) - dp * (portrait ? 34 : 93) * sin(pi * dial.angle)
+  override moon.glass.cx = width * (portrait ? .09 : .10 + .2 * dial.angle)
+  override moon.glass.cy = height * (portrait ? .215 : .335) + dp * (portrait ? 38 : 65) * cos(pi * dial.angle)
+  override moon.glass.size = dp * (portrait ? 42 : 68)
+  override moon.glass.rim = 1.75
+end
+
+component playback
+  require transport
+  site button sphere
+    param amber 1 0 2
+    param material 0 0 3
+    param x 0 -320 320
+    param y 0 -220 220
+    param scale 1 .65 1.45
+  site volume bead
+    param x 0 -320 320
+    param y 0 -220 220
+    param scale 1 .65 1.45
+    param edge 1.3 0 2
+    param tint 1.26 0 2
+  site rule ruler
+    param x 0 -320 320
+    param y 0 -220 220
+    param scale 1 .65 1.45
+  site band controls
+    param spread 1 .86 1.1
+end

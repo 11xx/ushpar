@@ -58,12 +58,21 @@ Convergence dial moves two magnifiers across Aurora, turns the lighting
 and changes the twist of the sheets. The bass and treble bands control
 the two magnifications independently.
 
+For reusable assemblies, try [Twin Suns and Riptide](docs/composition.md).
+Each places two instances of the same dial and glass lenses around a different
+player scene. Both share one playback component.
+
+```sh
+build/ushpar-compose build examples/workshop/riptide.ushx -L examples/workshop/instruments.ushc -o build/pool
+player/build/ushpar-player --source build/pool/riptide.ushpack
+```
+
 ## Select dependencies
 
 Use `make install PREFIX="$HOME/.local"` for the complete desktop toolkit.
 Use `install-sdk`, `install-cli`, `install-gishur` or `install-player`
 for a subset. DESTDIR stages an installation. The command names are
-`ushpar`, `ushpar-listen` (compiled sample player) and `ushpar-player`
+`ushpar`, `ushpar-compose` (Python 3.9+), `ushpar-listen` (compiled sample player) and `ushpar-player`
 (authoring preview). Programs can discover the static libraries with
 `pkg-config --cflags --libs` and one or more module names.
 
