@@ -33,6 +33,7 @@ struct gw_scene {
     bool released, initialized, solo;
     gw_art *art;
     usp_palette palette;
+    float art_meta[4];
     uint64_t palette_revision, solver_steps;
     gw_frame frame;
     gw_tick tick;
@@ -48,6 +49,7 @@ struct gw_view {
     gw_view *next;
     gw_viewport viewport;
     gw_focus_hints focus;
+    gw_optical_tuning optical;
     bool recording, staged;
     uint64_t generation, shown_art;
     gw_frame shown;
@@ -208,6 +210,14 @@ static gw_view *create(gw_scene *s, SDL_Window *win, gw_style style, bool reduce
         .horizon_y = 0.52f,
         .chroma_sat = 0.5f,
         .abstract_fallback = false,
+    };
+    v->optical = (gw_optical_tuning){
+        .caustic_gain = 1.0f,
+        .caustic_sharpness = 1.0f,
+        .water_amp = 1.0f,
+        .obsidian_contrast = 1.0f,
+        .env_exposure = 1.0f,
+        .taper_override = -1.0f,
     };
     v->optical_scale = 1;
     v->refresh_hz = 60;
@@ -826,6 +836,68 @@ void gw_set_focus(gw_view *view, const gw_focus_hints *hints) {
     }
 }
 
+void gw_set_optical_tuning(gw_view *view, const gw_optical_tuning *tuning) {
+    if (!view) {
+        return;
+    }
+    gw_optical_tuning next = {
+        .caustic_gain = 1.0f,
+        .caustic_sharpness = 1.0f,
+        .water_amp = 1.0f,
+        .obsidian_contrast = 1.0f,
+        .env_exposure = 1.0f,
+        .taper_override = -1.0f,
+    };
+    if (tuning) {
+        next.caustic_gain = clamp_focus(tuning->caustic_gain, 0.0f, 2.0f, 1.0f);
+        next.caustic_sharpness = clamp_focus(tuning->caustic_sharpness, 0.5f, 2.0f, 1.0f);
+        next.water_amp = clamp_focus(tuning->water_amp, 0.0f, 2.0f, 1.0f);
+        next.obsidian_contrast = clamp_focus(tuning->obsidian_contrast, 0.5f, 2.0f, 1.0f);
+        next.env_exposure = clamp_focus(tuning->env_exposure, 0.25f, 2.0f, 1.0f);
+        next.taper_override = isfinite(tuning->taper_override) && tuning->taper_override >= 0.0f
+                                  ? clamp_focus(tuning->taper_override, 0.0f, 1.0f, -1.0f)
+                                  : -1.0f;
+    }
+    if (memcmp(&view->optical, &next, sizeof next) != 0) {
+        view->optical = next;
+        view->edited = true;
+        if (view->split) {
+            view->split->redraw = true;
+        }
+    }
+}
+
+bool gw_get_optical_tuning(const gw_view *view, gw_optical_tuning *out) {
+    if (!view || !out) {
+        return false;
+    }
+    *out = view->optical;
+    return true;
+}
+
+bool gw_read_timings(const gw_view *view, gw_frame_timings *out) {
+    if (!view || !out) {
+        return false;
+    }
+    memset(out, 0, sizeof *out);
+    if (!view->gpu) {
+        return true;
+    }
+    gw_gpu_stats st = {0};
+    if (!gw_gpu_read_stats(view->gpu, &st)) {
+        return false;
+    }
+    out->draws = st.draws;
+    out->aot_bakes = st.aot_bakes;
+    out->art_bakes = st.art_bakes;
+    out->caustic_passes = st.caustic_passes;
+    out->last_aot_bake_ms = st.last_aot_bake_ms;
+    out->last_art_bake_ms = st.last_art_bake_ms;
+    out->last_caustic_ms = st.last_caustic_ms;
+    out->last_draw_ms = st.last_draw_ms;
+    return true;
+}
+
 static bool split_frame(const gw_view *v, const gw_program *p, int w, int h) {
     comparison *s = v->split;
     gw_layout l;
@@ -1318,6 +1390,49 @@ bool gw_scene_sample(const gw_scene *s, gw_sample *out) {
     return true;
 }
 
+static void compute_art_meta(const uint8_t *atlas, float out[4]) {
+    if (!atlas) {
+        out[0] = 0.18f;
+        out[1] = 0.5f;
+        out[2] = 0.42f;
+        out[3] = 0.0f;
+        return;
+    }
+    double sum_l = 0.0, sum_w = 0.0, wx = 0.0, wy = 0.0;
+    int bright_px = 0, total = 0;
+    const int step = GW_ART_SIDE / 16 > 0 ? GW_ART_SIDE / 16 : 1;
+    for (int y = step / 2; y < GW_ART_SIDE; y += step) {
+        float v = ((float)y + 0.5f) / (float)GW_ART_SIDE;
+        for (int x = step / 2; x < GW_ART_SIDE; x += step) {
+            float u = ((float)x + 0.5f) / (float)GW_ART_SIDE;
+            const uint8_t *px = atlas + ((size_t)y * (size_t)GW_ART_W + (size_t)x) * 4u;
+            float r = (float)px[0] / 255.0f;
+            float g = (float)px[1] / 255.0f;
+            float b = (float)px[2] / 255.0f;
+            float lr = r * r, lg = g * g, lb = b * b;
+            float lum = 0.2126f * lr + 0.7152f * lg + 0.0722f * lb;
+            float mx = fmaxf(r, fmaxf(g, b)), mn = fminf(r, fminf(g, b));
+            float sat = mx > 1e-4f ? (mx - mn) / mx : 0.0f;
+            sum_l += lum;
+            if (lum > 0.36f) {
+                ++bright_px;
+            }
+            /* Weight focal hotspot toward luminous saturated features near upper-center. */
+            float w = (0.04f + lum * (0.65f + 1.35f * sat)) * (1.15f - 0.35f * fabsf(v - 0.38f));
+            wx += (double)u * (double)w;
+            wy += (double)v * (double)w;
+            sum_w += (double)w;
+            ++total;
+        }
+    }
+    float mean_l = total > 0 ? (float)(sum_l / (double)total) : 0.18f;
+    float bright_frac = total > 0 ? (float)bright_px / (float)total : 0.0f;
+    out[0] = clamp_focus(mean_l, 0.0f, 1.0f, 0.18f);
+    out[1] = sum_w > 1e-6 ? clamp_focus((float)(wx / sum_w), 0.15f, 0.85f, 0.5f) : 0.5f;
+    out[2] = sum_w > 1e-6 ? clamp_focus((float)(wy / sum_w), 0.15f, 0.78f, 0.42f) : 0.42f;
+    out[3] = clamp_focus((mean_l - 0.22f) * 2.2f + bright_frac * 0.45f, 0.0f, 1.0f, 0.0f);
+}
+
 static void interrupt_view(gw_view *v, bool keep_focus) {
     gw_input previous = v->input;
     gw_cancel_input(v);
@@ -1370,6 +1485,9 @@ bool gw_scene_tick(gw_scene *s, gw_tick tick, const gw_frame *f) {
         if (!f->count ||
             !usp_palette_from_rgba(gw_art_pixels(s->art), GW_ART_SIDE, GW_ART_SIDE, GW_ART_W * 4, &s->palette)) {
             s->palette = usp_palette_default();
+            compute_art_meta(NULL, s->art_meta);
+        } else {
+            compute_art_meta(gw_art_pixels(s->art), s->art_meta);
         }
         s->palette_revision = revision;
     }
@@ -1429,7 +1547,7 @@ bool gw_place(gw_view *v, gw_viewport p) {
     }
     gw_viewport old = v->viewport;
     if (old.visible && (!p.visible || old.route != p.route || old.placement != p.placement || old.width != p.width ||
-                        old.height != p.height || old.scale != p.scale)) {
+                        old.height != p.height || old.scale != p.scale || old.hide_chrome != p.hide_chrome)) {
         interrupt_view(v, p.visible);
         usp_quality_note_discontinuity(&v->quality);
     }
@@ -1480,6 +1598,22 @@ static bool render(gw_view *v, uint8_t *out) {
     }
     gw_arrange(&v->layout, e);
     gw_carousel_apply(&v->carousel, &v->layout, f, &v->input, v->frozen ? 0 : dt, v->reduced);
+    if (v->viewport.hide_chrome && v->viewport.placement == GW_FULL) {
+        /* Host shell provides top navigation, volume, and expand chrome; suppress standalone top bar. */
+        v->layout.volume = (gw_box){0};
+        int kept = 0;
+        for (int ci = 0; ci < v->layout.n; ++ci) {
+            gw_action a = v->layout.control[ci].action;
+            if (a == GW_SWITCH || a == GW_VOLUME || a == GW_MOTION || a == GW_EXIT) {
+                continue;
+            }
+            v->layout.control[kept++] = v->layout.control[ci];
+        }
+        v->layout.n = kept;
+    }
+    if (v->viewport.placement == GW_DOCK) {
+        gw_layout_apply_dock(&v->layout, f, v->style);
+    }
     gw_focus_hints eff_focus;
     bool has_focus = effective_focus(v, &eff_focus);
     float base_prog = f->duration > 0 ? (float)fmax(0., fmin(1., f->elapsed / f->duration)) : 0.0f;
@@ -1519,6 +1653,8 @@ static bool render(gw_view *v, uint8_t *out) {
     if (has_focus) {
         gw_apply_focus_uniforms(&u, &v->layout, f, &eff_focus, disp_prog, seeking);
     }
+    gw_apply_optical_uniforms(&u, &v->layout, v->viewport.placement, &v->optical);
+    memcpy(u.params[GW_ART_META], s->art_meta, sizeof u.params[GW_ART_META]);
     if (v->style == GW_GROOVE) {
         u.params[120][0] = (float)pose.angle;
         u.params[120][1] = (float)pose.velocity;

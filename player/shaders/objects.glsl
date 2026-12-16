@@ -31,7 +31,7 @@ vec3 playGlass(vec2 p,vec3 bg){
     q/=vec2(1.+.018*hover)-press*vec2(.050,.078);
     float r=length(q);
     float light=(.54+.46*gain)*(1.+.27*hover+.44*press+.42*pulse);
-    vec3 gold=vec3(1.,.293,.014);
+    vec3 gold=vec3(1.,.23,.006);
     vec3 halo=bg+light*mix(vec3(.40,.47,.52),gold,sat(gain))*(.021*bell((r-.96)*4.7)+.006*bell((r-1.)*2.8));
     if((r-1.)*radius>.85)return halo;
     float z=sqrt(max(0.,1.-r*r));
@@ -106,10 +106,10 @@ vec3 playGlass(vec2 p,vec3 bg){
         vec3 L=envLightDir();
         vec3 H=normalize(L+vec3(0.,0.,1.));
         float ndh=max(0.,dot(n,H));
-        float sp=(pow(ndh,56.)*1.15+pow(ndh,12.)*.18)*envHighlightGain();
-        float fOrb=.04+.96*pow5(1.-n.z);
+        float sp=(pow(ndh,76.)*.85+pow(ndh,18.)*.10)*envHighlightGain();
+        float fOrb=pow5(1.-n.z);
         vec3 envR=envSample(normalize(vec3(reflection.xy,-max(.15,abs(reflection.z)))),center/max(vec2(1.),size));
-        glass+=envLightColor()*sp+envR*(fOrb*.30*clamp(params[172].w,0.,2.));
+        glass=glass*vec3(1.16,1.04,.94)+mix(gold,envLightColor(),.42)*sp+envR*(fOrb*.14*clamp(params[172].w,0.,2.));
     }
     return mix(halo,glass,smoothstep(-.78,.78,(1.-r)*radius));
 }

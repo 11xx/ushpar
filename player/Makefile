@@ -14,7 +14,7 @@ TOOLS = $(OUT)/replay.o $(OUT)/plan-sources.o $(ROOT)/libushpar-package.a $(ROOT
 $(OUT)/plan-%.o: $(ROOT)/%.c | $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 .PHONY: all run clean check
-all: $(OUT)/glasswave $(OUT)/ushpar-player $(OUT)/libushpar-player.a $(OUT)/libushpar-player-tools.a
+all: $(OUT)/glasswave $(OUT)/ushpar-player $(OUT)/ushpar-compare $(OUT)/libushpar-player.a $(OUT)/libushpar-player-tools.a
 $(OUT)/test-warm: tests/warm.c $(OUT)/gpu.o $(OUT)/software.o $(OUT)/edition_cpu.o $(OUT)/loupe.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 run: all
@@ -23,11 +23,20 @@ $(OUT):
 	mkdir -p $@
 $(OUT)/glass_%.inc: shaders/glass.% $(wildcard shaders/*.glsl) | $(OUT)
 	glslangValidator -V --spirv-val -x $< -o $@
-SHADER_FILES = $(OUT)/glass_vert.inc $(OUT)/glass_frag.inc $(OUT)/backdrop_frag.inc $(OUT)/resolve_frag.inc
+SHADER_FILES = $(OUT)/glass_vert.inc $(OUT)/glass_frag.inc $(OUT)/backdrop_frag.inc $(OUT)/resolve_frag.inc \
+               $(OUT)/caustic_vert.inc $(OUT)/caustic_frag.inc $(OUT)/aot_bake_comp.inc $(OUT)/art_bake_comp.inc
 $(OUT)/backdrop_frag.inc: shaders/backdrop.frag $(wildcard shaders/*.glsl) | $(OUT)
 	glslangValidator -V --spirv-val -x $< -o $@
 $(OUT)/resolve_frag.inc: shaders/glass.frag $(wildcard shaders/*.glsl) | $(OUT)
 	glslangValidator -DGW_RESOLVE=1 -V --spirv-val -x $< -o $@
+$(OUT)/caustic_vert.inc: shaders/caustic.vert shaders/ocean_common.glsl | $(OUT)
+	glslangValidator -Ishaders -V --spirv-val -x $< -o $@
+$(OUT)/caustic_frag.inc: shaders/caustic.frag | $(OUT)
+	glslangValidator -V --spirv-val -x $< -o $@
+$(OUT)/aot_bake_comp.inc: shaders/aot_bake.comp | $(OUT)
+	glslangValidator -V --spirv-val -x $< -o $@
+$(OUT)/art_bake_comp.inc: shaders/art_bake.comp | $(OUT)
+	glslangValidator -V --spirv-val -x $< -o $@
 $(OUT)/gpu.o: $(SHADER_FILES)
 $(OUT)/profile.inc: tools/compile.py | $(OUT)
 	python3 -IB $< > $@.new
@@ -36,6 +45,8 @@ $(OUT)/profile.o: $(OUT)/profile.inc
 $(OUT)/%.o: src/%.c | $(OUT)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 $(OUT)/glasswave: $(OUT)/main.o $(CORE)
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(OUT)/ushpar-compare: $(OUT)/compare.o $(CORE)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test-%: tests/%.c $(OUT)/%.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@

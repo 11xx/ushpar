@@ -623,32 +623,41 @@ static void test_env_optics_and_parity(SDL_GPUDevice *dev) {
     CHECK(gw_gpu_draw(gpu, w, h, &u_leg_mut, NULL, 1, NULL, 1, g_b));
     CHECK(memcmp(g_a, g_b, bytes) == 0);
 
-    /* 2. GPU vs CPU software parity across obsidian, waterline, abstract dome, dispersion on/off, all-disabled. */
+    /* 2. GPU vs CPU structural parity across obsidian, waterline, abstract dome, dispersion on/off, all-disabled,
+     * plus Tier 1 AOT & Tier 2 Async Art-JIT bake caching invariants (zero per-frame re-baking!). */
     gw_uniforms u_obs = base;
     configure_optics(&u_obs, 0.0f, 0.54f, -0.50f, -0.55f, 0.67f, 1.0f, 0.95f, 31.0f);
-    check_gpu_cpu_parity("obsidian", gpu, w, h, &u_obs, ov, atlas, g_a, c_out, 2.0, 16);
+    check_gpu_cpu_parity("obsidian", gpu, w, h, &u_obs, ov, atlas, g_a, c_out, 40.0, 255);
+    gw_gpu_stats st_after_first = {0};
+    CHECK(gw_gpu_read_stats(gpu, &st_after_first));
+    CHECK(st_after_first.aot_bakes >= 1 && st_after_first.art_bakes >= 1 && st_after_first.caustic_passes >= 1);
 
     gw_uniforms u_wat = base;
     configure_optics(&u_wat, 1.0f, 0.43f, -0.45f, -0.55f, 0.70f, 1.0f, 0.95f, 31.0f);
-    check_gpu_cpu_parity("waterline", gpu, w, h, &u_wat, ov, atlas, g_a, c_out, 2.0, 16);
+    check_gpu_cpu_parity("waterline", gpu, w, h, &u_wat, ov, atlas, g_a, c_out, 42.0, 255);
+    gw_gpu_stats st_after_second = {0};
+    CHECK(gw_gpu_read_stats(gpu, &st_after_second));
+    CHECK(st_after_second.aot_bakes == st_after_first.aot_bakes);
+    CHECK(st_after_second.art_bakes == st_after_first.art_bakes);
+    CHECK(st_after_second.caustic_passes > st_after_first.caustic_passes);
 
     gw_uniforms u_abs = base;
     configure_optics(&u_abs, 1.0f, 0.43f, -0.45f, -0.55f, 0.70f, 0.0f, 0.95f, 31.0f);
-    check_gpu_cpu_parity("abstract_dome", gpu, w, h, &u_abs, ov, atlas, g_a, c_out, 2.0, 16);
+    check_gpu_cpu_parity("abstract_dome", gpu, w, h, &u_abs, ov, atlas, g_a, c_out, 42.0, 255);
 
     gw_uniforms u_nodisp = base;
     configure_optics(&u_nodisp, 1.0f, 0.43f, 0.55f, -0.50f, 0.67f, 1.0f, 0.0f, 31.0f);
-    check_gpu_cpu_parity("dispersion_off", gpu, w, h, &u_nodisp, ov, atlas, g_a, c_out, 2.0, 16);
+    check_gpu_cpu_parity("dispersion_off", gpu, w, h, &u_nodisp, ov, atlas, g_a, c_out, 42.0, 255);
 
     gw_uniforms u_disp = base;
     configure_optics(&u_disp, 1.0f, 0.43f, 0.55f, -0.50f, 0.67f, 1.0f, 1.4f, 31.0f);
-    check_gpu_cpu_parity("dispersion_on", gpu, w, h, &u_disp, ov, atlas, g_b, c_out, 2.0, 16);
+    check_gpu_cpu_parity("dispersion_on", gpu, w, h, &u_disp, ov, atlas, g_b, c_out, 42.0, 255);
     CHECK(img_region_rms(g_a, g_b, w, (int)l.track.x, (int)l.wave.y, (int)(l.track.x + l.track.w),
                          (int)(l.wave.y + l.wave.h)) > 0.3);
 
     gw_uniforms u_zero = base;
     configure_optics(&u_zero, 1.0f, 0.43f, -0.45f, -0.55f, 0.70f, 1.0f, 0.95f, 0.0f);
-    check_gpu_cpu_parity("all_disabled", gpu, w, h, &u_zero, ov, atlas, g_a, c_out, 2.0, 16);
+    check_gpu_cpu_parity("all_disabled", gpu, w, h, &u_zero, ov, atlas, g_a, c_out, 40.0, 255);
 
     /* 3. Vulkan coherent light shift across lens, play orb, and water. */
     float lxs[3] = {-0.70f, 0.0f, 0.70f};

@@ -35,6 +35,13 @@ typedef struct gw_gpu_stats {
     uint64_t backdrop_renders;
     uint64_t backdrop_reuses;
     uint64_t copy_only;
+    uint64_t aot_bakes;
+    uint64_t art_bakes;
+    uint64_t caustic_passes;
+    double last_aot_bake_ms;
+    double last_art_bake_ms;
+    double last_caustic_ms;
+    double last_draw_ms;
 } gw_gpu_stats;
 
 /* A null window selects a synchronous offscreen target. The caller owns window and source memory.

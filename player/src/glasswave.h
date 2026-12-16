@@ -153,6 +153,7 @@ typedef struct gw_viewport {
     int width, height;
     float scale;
     bool visible, suppress_analysis;
+    bool hide_chrome; /* Suppress standalone top-bar chrome when embedded under a host shell bar. */
 } gw_viewport;
 
 typedef struct gw_focus_hints {
@@ -164,11 +165,28 @@ typedef struct gw_focus_hints {
     bool abstract_fallback; /* true for portrait / monochrome / text-heavy / missing art */
 } gw_focus_hints;
 
+typedef struct gw_optical_tuning {
+    float caustic_gain; /* [0, 2], default 1.0 */
+    float caustic_sharpness; /* [0.5, 2.0], default 1.0 */
+    float water_amp; /* [0, 2], default 1.0 */
+    float obsidian_contrast; /* [0.5, 2.0], default 1.0 */
+    float env_exposure; /* [0.25, 2.0], default 1.0 */
+    float taper_override; /* < 0 uses placement default (0 FULL/FOCUS, 1 DOCK/INSET); [0, 1] overrides */
+} gw_optical_tuning;
+
+typedef struct gw_frame_timings {
+    uint64_t draws, aot_bakes, art_bakes, caustic_passes;
+    double last_aot_bake_ms, last_art_bake_ms, last_caustic_ms, last_draw_ms;
+} gw_frame_timings;
+
 gw_scene *gw_scene_open(bool synchronous_art);
 void gw_scene_close(gw_scene *scene);
 gw_view *gw_project(gw_scene *scene, SDL_Window *win, gw_style style, bool reduced, const gw_host *host);
 bool gw_place(gw_view *view, gw_viewport viewport);
 void gw_set_focus(gw_view *view, const gw_focus_hints *hints);
+void gw_set_optical_tuning(gw_view *view, const gw_optical_tuning *tuning);
+bool gw_get_optical_tuning(const gw_view *view, gw_optical_tuning *out);
+bool gw_read_timings(const gw_view *view, gw_frame_timings *out);
 /* Set the shared ambient multiplier and physical record speed before a tick.
  * Defaults are 1 and 33.333 RPM. Neither depends on viewport expressions. */
 bool gw_scene_rates(gw_scene *scene, double motion, double rpm);

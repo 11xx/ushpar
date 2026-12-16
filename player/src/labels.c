@@ -252,13 +252,30 @@ static void timecode(char *s, size_t n, int sec) {
 }
 static gw_box elapsed_area(const gw_layout *l) {
     float s = l->scale;
+    if (l->focus_t >= 0.5f && l->focus_lens[3] > 1.0f) {
+        float w = 140.0f * s;
+        float x = l->focus_lens[0] - 0.5f * w;
+        if (x < l->track.x) {
+            x = l->track.x;
+        }
+        if (x + w > l->track.x + l->track.w) {
+            x = l->track.x + l->track.w - w;
+        }
+        float y = l->focus_lens[1] + l->focus_lens[3] + 12.0f * s;
+        if (y + 32.0f * s > l->hero.y - 4.0f * s) {
+            y = l->hero.y - 36.0f * s;
+        }
+        return box(x, y, w, 34.0f * s);
+    }
     return box(l->track.x, l->track.y + 7 * s, 172 * s, 40 * s);
 }
 
 static void elapsed_label(gw_labels *a, const gw_layout *l, const signature *v) {
     char pos[32];
     timecode(pos, sizeof pos, v->seconds);
-    label(a, elapsed_area(l), v->count > 0 ? pos : "–:––", (l->portrait ? 23 : 20) * l->scale, 400, MONO, cream, LEFT);
+    bool focus_center = l->focus_t >= 0.5f && l->focus_lens[3] > 1.0f;
+    label(a, elapsed_area(l), v->count > 0 ? pos : "–:––", (l->portrait ? 23 : 20) * l->scale, 400, MONO, cream,
+          focus_center ? CENTER : LEFT);
 }
 
 static uint32_t fade_color(uint32_t col, float alpha) {
@@ -276,6 +293,9 @@ static uint32_t fade_color(uint32_t col, float alpha) {
 }
 
 static void words(gw_labels *a, const gw_layout *l, const gw_frame *f, const signature *v) {
+    if (l->hero.w <= 0.0f && l->footer.h <= 0.0f && l->dial.w <= 0.0f) {
+        return;
+    }
     float s = l->scale, w = l->width, left = l->footer.x, right = w - left, foot = l->footer.y;
     bool focus = l->focus_t > 0.001f;
     float shelf_alpha = focus ? l->focus_shelf_fade : 1.0f;
@@ -329,8 +349,10 @@ static void words(gw_labels *a, const gw_layout *l, const gw_frame *f, const sig
     timecode(end, sizeof end, v->duration);
     float timeY = l->track.y + 7 * s;
     elapsed_label(a, l, v);
-    label(a, box(l->track.x + l->track.w - 172 * s, timeY, 172 * s, 40 * s), v->duration ? end : "–:––",
-          (phone ? 23 : 20) * s, 400, MONO, cream, RIGHT);
+    if (!(focus && l->focus_t >= 0.5f)) {
+        label(a, box(l->track.x + l->track.w - 172 * s, timeY, 172 * s, 40 * s), v->duration ? end : "–:––",
+              (phone ? 23 : 20) * s, 400, MONO, cream, RIGHT);
+    }
     float heading = (phone ? 72 : 50) * s;
     if (shelf_alpha > 0.02f) {
         uint32_t s_cream = fade_color(cream, shelf_alpha);
@@ -387,6 +409,9 @@ static void words(gw_labels *a, const gw_layout *l, const gw_frame *f, const sig
 }
 
 static void icons(gw_labels *a, const gw_layout *l, const gw_frame *f, const signature *v) {
+    if (l->hero.w <= 0.0f && l->footer.h <= 0.0f && l->dial.w <= 0.0f) {
+        return;
+    }
     float s = l->scale, left = l->footer.x, right = l->width - left, foot = l->footer.y,
           header = (l->portrait ? 72 : 50) * s;
     bool focus = l->focus_t > 0.001f;

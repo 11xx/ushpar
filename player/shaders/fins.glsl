@@ -99,7 +99,7 @@ vec3 finLight(FinHit hit,vec2 p,int i,float pitch,vec3 dye,vec3 R,vec3 B,float F
     float sun=1.44*bell((u-state.x+.205)*14.)+.44*bell((u-state.x-.26)*12.);
     float lamp=(shade+sun)*(i==0?1.:i==1?.72:.46);
     float poolLight=sq(sq(cos(21.*u-.31*t+lane*2.+2.5*h)));
-    vec3 tint=dye*mix(vec3(1.),vec3(.94,1.15,.81),min(opt.z,1.));
+    vec3 tint=dye*mix(vec3(1.),vec3(1.05,.96,.98),min(opt.z,1.));
     float streak=sq(sq(sin(25.*u+.17*t+1.2*lane+2.45*h)));
     float focus=sq(sq(cos(16.*u+.12*t+lane*.67-1.6*h)));
     float gradient=sat(.6-.53*y+.29*sin(34.*u-2.15*lane));
@@ -114,37 +114,40 @@ vec3 finLight(FinHit hit,vec2 p,int i,float pitch,vec3 dye,vec3 R,vec3 B,float F
     float spot=bell((B.y+.22-y*.17)*5.3);
     float arc=bell((y+.68-.37*q.x)*6.);
     float spec=peak((R.y+.25-.24*R.x)*9.)*bell(R.x*2.)*shimmer;
-    vec3 shell=tint*(.006+.077*strip+.023*spot)+pearl*(.13*band+.084*spec)*poolLight;
-    shell+=tint*(.008+.65*gradient*streak)*bell((q.x-.48+.54*y)*4.8);
-    shell+=tint*(1.68+.4*spot)*sq(1.-gradient)*bell((q.x+.36-.49*y)*5.1)*poolLight;
-    shell+=mix(dye,pearl,.26)*(.011+1.48*streak*gradient)*arc*(.08+sq(q.x));
-    shell+=dye*(.26*sq(sq(q.x))+.68*sq(tip))*sq(spot);
-    shell+=pearl*(.014+arc*.86)*band;
+    vec3 shell=tint*(.018+.12*strip+.045*spot)+pearl*(.085*band+.072*spec)*poolLight;
+    shell+=tint*(.024+.88*gradient*streak)*bell((q.x-.48+.54*y)*4.8);
+    shell+=tint*(2.15+.48*spot)*sq(1.-gradient)*bell((q.x+.36-.49*y)*5.1)*poolLight;
+    shell+=mix(dye,pearl,.14)*(.022+1.65*streak*gradient)*arc*(.08+sq(q.x));
+    shell+=dye*(.36*sq(sq(q.x))+.92*sq(tip))*sq(spot);
+    shell+=mix(dye,pearl,.55)*(.012+arc*.68)*band;
 
-    vec3 glint=mix(tint,pearl,.067+.39*poolLight);
+    vec3 glint=mix(tint,pearl,.04+.26*poolLight);
     float caustic=peak((h-.178*cos(23.*u+lane+1.4*y+.21*t))*15.)*mix(.45,1.,hit.detail);
-    shell+=dye*caustic*(.53+.24*hit.backlight)*streak;
-    shell+=tint*poolLight*hit.backlight*.13;
+    shell+=dye*caustic*(.68+.34*hit.backlight)*streak;
+    shell+=tint*poolLight*hit.backlight*.22;
     float flare=bell((y-.56+.41*q.x+2.1*h-.26*lane)*9.);
-    shell+=mix(tint,pearl,.18)*focus*flare*(1.51*strip+2.34*band+1.31*hit.rim);
-    shell+=dye*(.24+.76*focus)*sq(caustic)*(.32+.51*hit.backlight)*spot;
+    shell+=mix(tint,pearl,.12)*focus*flare*(1.62*strip+2.18*band+1.35*hit.rim);
+    shell+=dye*(.32+.88*focus)*sq(caustic)*(.38+.58*hit.backlight)*spot;
     float side=sat(.65-.42*q.x-.22*y);
-    shell+=glint*edge*(.12+.61*side+.67*tip)*(.29+.96*poolLight);
-    shell+=glint*hit.rim*(.12+tip*.72)*(.29+poolLight+streak);
-    shell+=pearl*hit.rim*(.3+1.17*tip)*sq(gradient)*poolLight;
-    shell+=pearl*(.04+1.33*tip)*edge*(.1+streak);
-    shell+=glint*tip*tip*(.22+.64*side)*(.22+poolLight);
-    shell+=softbox(R,p.x)*(.12*F);
+    shell+=glint*edge*(.14+.68*side+.72*tip)*(.30+.96*poolLight);
+    shell+=glint*hit.rim*(.14+tip*.82)*(.30+poolLight+streak);
+    shell+=mix(dye,pearl,.62)*hit.rim*(.22+.98*tip)*sq(gradient)*poolLight;
+    shell+=mix(dye,pearl,.58)*(.03+1.12*tip)*edge*(.1+streak);
+    shell+=glint*tip*tip*(.26+.72*side)*(.24+poolLight);
+    shell+=softbox(R,p.x)*(.08*F);
     if(envAuthored()&&envHas(1)){
         vec3 L=envLightDir();
         vec3 rAlign=normalize(vec3(R.x,R.y,abs(R.z)));
-        float keySpec=pow(max(0.,dot(rAlign,L)),24.)*.52*envHighlightGain()*shimmer;
-        shell+=envLightColor()*keySpec;
-        shell+=envSample(R,p/max(vec2(1.),size))*(F*.26*clamp(params[172].w,0.,2.));
+        float keySpec=pow(max(0.,dot(rAlign,L)),32.)*.42*envHighlightGain()*shimmer;
+        shell+=mix(dye,envLightColor(),.45)*keySpec;
+        shell+=envSample(R,p/max(vec2(1.),size))*(F*.14*clamp(params[172].w,0.,2.));
     }
-    shell+=pearl*sq(sq(streak))*peak(13.*(R.y+.13*R.x-.08))*spot*band*1.8*shimmer;
-    shell+=glint*(.18+.84*strip)*(1.-escape);
-    vec3 seam=tint*(.054+.083*streak)+glint*(.08*hit.backlight+.17*hit.rim+.83*hit.cap);
+    shell+=pearl*sq(sq(streak))*peak(13.*(R.y+.13*R.x-.08))*spot*band*1.35*shimmer;
+    shell+=glint*(.22+.92*strip)*(1.-escape);
+    // Rich blown-glass internal saturation & crisp glowing rim highlights without pastel whitewash!
+    vec3 rimBloom=mix(dye,pearl,.16)*hit.rim*(.34+tip*1.05)*(.46+poolLight)+dye*(.14+.22*poolLight)*hit.backlight;
+    shell=shell*1.16+rimBloom;
+    vec3 seam=tint*(.085+.13*streak)+glint*(.12*hit.backlight+.25*hit.rim+.82*hit.cap);
     return lamp*mix(seam,shell,hit.separation);
 }
 
@@ -198,7 +201,7 @@ vec3 laminate(vec3 behind,vec2 p,int bank,vec3 dye,float pitch,int finCount,vec3
         float escape=smoothstep(criticalCos,criticalCos+.073,dot(T,rear));
         float F=mix(sq((index-1.)/(index+1.)),1.,pow5(1.-N.z));
         vec3 fl=finLight(fin,p,i,pitch,dye,R,B,F,escape,opt,foot);
-        if(ft>1e-4){
+        if(ft>1e-4&&abs(zNear-zFar)>1e-3){
             float zn=clamp((focusBankZ(i,fCoord)-zFar)/max(1.,zNear-zFar),0.,1.);
             fl*=mix(1.,.62+.46*zn,ft);
         }

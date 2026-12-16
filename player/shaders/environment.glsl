@@ -13,9 +13,9 @@ layout(location=0) out vec4 frag;
 #define playBox params[5]
 #define lineY params[8].x
 #define lens params[18]
-const vec3 copper=vec3(1.,.246,.043);
-const vec3 ice=vec3(.039,.574,.805);
-const vec3 pearl=vec3(1.,.921,.818);
+const vec3 copper=vec3(1.,.195,.010);
+const vec3 ice=vec3(.010,.625,.955);
+const vec3 pearl=vec3(1.,.935,.845);
 float sat(float v){return clamp(v,0.,1.);}
 float sq(float v){return v*v;}
 float bell(float v){return exp2(-v*v);}
@@ -23,9 +23,12 @@ float peak(float v){return 1./(1.+v*v);}
 float pow5(float v){return v*v*v*v*v;}
 vec3 colorAt(float x) {
     float t=smoothstep(-.036,.063,(x-lens.x)/size.x);
-    if(params[137].z==0.)return mix(copper,ice,t);
+    vec3 base=mix(copper,ice,t);
+    if(params[137].z==0.)return base;
     vec3 lamp=mix(params[122].rgb,params[123].rgb,t);
-    return max(vec3(0.),mix(vec3(dot(lamp,vec3(.2126,.7152,.0722))),lamp,params[123].w))*params[122].w;
+    vec3 pal=max(vec3(0.),mix(vec3(dot(lamp,vec3(.2126,.7152,.0722))),lamp,max(.95,params[123].w)))*params[122].w;
+    // Anchor the Glasswave molten-amber <-> icy-cyan optical identity while letting the cover palette nudge it.
+    return mix(base,pal,.18);
 }
 vec3 softbox(vec3 R,float x){
     vec3 lamp=colorAt(x);
@@ -159,34 +162,49 @@ vec3 focusAbstractSky(vec2 uv){
     float cornerVig=1.-.82*smoothstep(.32,1.02,length((uv-vec2(.5,horizonY*.88))*vec2(1.08,1.40)));
     return max(vec3(0.),sky*max(.04,cornerVig));
 }
+vec2 focusArtEnvUV(vec2 uv,float horizonY){
+    // Exact 1:1 square aspect preservation! artEnv holds the square cover in u=[0.25..0.75] (width=0.5).
+    // Map screen horizontal offset in pixels relative to the cover height so circles & portraits never squash!
+    float skyH=max(16.,horizonY*size.y);
+    float coverPx=skyH*1.16;
+    float dxCover=(uv.x-.5)*size.x/coverPx;
+    // Inside [-0.5..0.5]: 1:1 unstretched square cover -> artEnv u in [0.25..0.75].
+    // Beyond [-0.5..0.5]: smoothly compress into the atmospheric wings [0.0..0.25] & [0.75..1.0].
+    float sgn=dxCover<0.?-1.:1.;
+    float adx=abs(dxCover);
+    float mapped=adx<=.5?adx:(.5+.5*tanh((adx-.5)*.92));
+    float envU=clamp(.5+sgn*mapped*.5,.003,.997);
+    float envV=clamp((uv.y*size.y+(coverPx-skyH)*.45)/coverPx,.003,.997);
+    return vec2(envU,envV);
+}
 vec3 focusArtworkSky(vec2 uv){
     vec3 atm=focusAbstractSky(uv);
     if(focusAbstract()||!envHas(2))return atm;
     float horizonY=clamp(params[168].x,.18,.55);
-    float focalU=clamp(params[176].x,0.,1.);
-    float aspect=size.x/max(1.,size.y);
-    float artCx=mix(.5,focalU,.22);
-    float artH=max(.28,horizonY*1.24);
-    float artW=clamp(artH/max(.45,aspect)*1.06,.28,.85);
-    float au=(uv.x-artCx)/artW+.5;
-    float av=(uv.y-(horizonY-.72*artH))/artH;
-    vec2 coreUV=clamp(vec2(au,av),vec2(.015),vec2(.985));
-    vec3 artCol=printAt(0,coreUV);
-    float overX=max(0.,abs(au-.5)-.40);
-    vec3 sky=artCol;
-    if(overX>1e-4){
-        vec3 e0=printAt(0,vec2(coreUV.x,clamp(av-.06,.015,.985)));
-        vec3 e1=printAt(0,vec2(coreUV.x,clamp(av+.06,.015,.985)));
-        vec3 edgeCol=(artCol+e0+e1)*(1./3.);
-        float wingBlend=smoothstep(0.,.45,overX);
-        float farAtten=1.-.52*smoothstep(.15,.95,overX);
-        sky=mix(artCol,edgeCol*.62*farAtten+atm*.42,wingBlend);
+    float brightKey=clamp(params[184].w,0.,1.);
+    float envExp=(params[183].w>1e-4?clamp(params[183].w,.25,2.):1.)*mix(1.12,.78,brightKey);
+    vec2 skyUV=focusArtEnvUV(uv,horizonY);
+    vec4 baked=textureLod(artEnv,skyUV,0.);
+    vec3 sky=baked.rgb;
+    if(baked.a<=1e-6&&dot(sky,vec3(1.))<=1e-6){
+        float skyH=max(16.,horizonY*size.y);
+        float coverPx=skyH*1.16;
+        float au=(uv.x-.5)*size.x/coverPx+.5;
+        float av=(uv.y*size.y+(coverPx-skyH)*.45)/coverPx;
+        sky=printAt(0,clamp(vec2(au,av),vec2(.015),vec2(.985)));
+        float wing=smoothstep(.42,.88,abs(au-.5));
+        sky=mix(sky,atm*.65,wing);
     }
-    float tFade=smoothstep(0.,.14,uv.y);
-    float xFade=1.-.86*smoothstep(.36,.98,abs(uv.x-artCx)*2.);
-    sky*=max(.04,tFade*xFade);
-    float hSeam=bell((uv.y-horizonY)*18.);
-    sky+=mix(atm,sky,.55)*hSeam*.10;
+    // Smooth dark gallery fade in far outer horizontal sky corners so waveform crests pop cleanly.
+    float outerVig=1.-.85*smoothstep(.24,.52,abs(uv.x-.5));
+    float topSoft=smoothstep(0.,.09,uv.y);
+    sky*=envExp*mix(.38,1.,outerVig)*mix(.30,1.,topSoft);
+    // Feather bottom 6% gently into deep atmospheric horizon mist so non-sunset covers melt into the ocean!
+    float horFeather=smoothstep(horizonY,horizonY-.045,uv.y);
+    vec3 hTone=textureLod(artEnv,vec2(skyUV.x,.92),2.8).rgb*envExp;
+    sky=mix(hTone*.62,sky,mix(.58,1.,horFeather));
+    float hGlow=bell((uv.y-horizonY)*22.);
+    sky+=hTone*hGlow*.16;
     return max(vec3(0.),sky);
 }
 vec3 focusBackdrop(vec2 p,vec3 baseInk){
@@ -194,20 +212,12 @@ vec3 focusBackdrop(vec2 p,vec3 baseInk){
     if(ft<=1e-4)return baseInk;
     vec2 uv=p/max(vec2(1.),size);
     float horizonY=clamp(params[168].x,.18,.55);
-    float waterlineY=clamp(params[175].z,.28,.68);
     vec3 skyCol=focusArtworkSky(uv);
-    float belowHor=smoothstep(-.004,.006,uv.y-horizonY);
-    vec3 col=skyCol;
-    if(belowHor>1e-4){
-        float seaT=clamp((uv.y-horizonY)/max(.04,waterlineY-horizonY),0.,1.4);
-        float rip=(.004+.012*seaT)*sin(uv.y*190./max(.12,seaT+.12)-clockTime*2.2+sin(uv.x*24.)*1.8);
-        float ripX=(.002+.008*seaT)*cos(uv.y*140.+uv.x*32.+clockTime*1.6);
-        vec2 refUV=vec2(clamp(uv.x+ripX,.01,.99),clamp(horizonY-(uv.y-horizonY)*.95+rip,.01,horizonY-.004));
-        vec3 refCol=focusArtworkSky(refUV);
-        float shimmer=.58+.42*sq(sin(uv.y*220.+clockTime*2.4+uv.x*11.));
-        vec3 distantSea=mix(vec3(.0012,.0030,.0055),refCol*(.62+.42*shimmer),.82*(1.-.34*clamp(seaT,0.,1.)));
-        col=mix(skyCol,distantSea,belowHor);
-    }
+    // NO fake second water strip below horizonY! Below horizonY the single unified Solstice
+    // ocean plane in reflectedFloor() takes over smoothly from horizonY all the way to bottom.
+    float belowHor=smoothstep(-.003,.005,uv.y-horizonY);
+    vec3 deepObs=vec3(.0009,.0022,.0042);
+    vec3 col=mix(skyCol,deepObs,belowHor);
     return mix(baseInk,col,ft);
 }
 vec3 envSample(vec3 dir,vec2 anchorUV){
@@ -218,56 +228,42 @@ vec3 envSample(vec3 dir,vec2 anchorUV){
     vec2 dxy=vec2(d.x*ca-d.y*sa,d.x*sa+d.y*ca);
     float horizonY=clamp(params[168].x,0.,1.);
     float parallax=clamp(params[167].w,0.,1.);
+    float brightKey=clamp(params[184].w,0.,1.);
+    float envExp=(params[183].w>1e-4?clamp(params[183].w,.25,2.):1.)*mix(1.06,.76,brightKey);
     if(focusActive()){
         float ft=focusT();
         float uBaseF=mix(.5,anchorUV.x,.26+.55*parallax);
-        float vBaseF=mix(horizonY*.58,anchorUV.y,.18*parallax);
-        vec2 fSkyUV=clamp(vec2(uBaseF+dxy.x*.56,vBaseF+dxy.y*.42),vec2(.004),vec2(.996));
-        vec3 fEnv=focusArtworkSky(fSkyUV);
+        float vBaseF=mix(.65,clamp(anchorUV.y/max(.12,horizonY),0.,1.),.18*parallax);
+        vec2 fEnvUV=clamp(vec2(uBaseF+dxy.x*.48,vBaseF+dxy.y*.42),vec2(.004),vec2(.996));
+        float lod=mix(0.4,2.2,clamp(params[168].z,0.,1.));
+        vec4 baked=textureLod(artEnv,fEnvUV,lod);
+        vec3 fEnv=(!focusAbstract()&&envHas(2)&&(baked.a>1e-6||dot(baked.rgb,vec3(1.))>1e-6))
+            ?baked.rgb*envExp
+            :focusAbstractSky(vec2(fEnvUV.x,fEnvUV.y*horizonY));
         if(ft>=.999)return fEnv;
-        float uBase=mix(.5,anchorUV.x,.35+.65*parallax);
-        float vBase=mix(horizonY,anchorUV.y,.30+.55*parallax);
-        vec2 envUV=vec2(uBase+dxy.x*.42,vBase+dxy.y*.42);
-        vec3 legEnv;
-        if(envHas(2)&&params[168].w>.5){
-            vec2 crop0=clamp(params[167].xy,vec2(0.),vec2(1.));
-            float cropScale=clamp(params[167].z,.1,1.);
-            vec2 cuv=clamp(crop0+clamp(envUV,vec2(0.),vec2(1.))*cropScale,vec2(.002),vec2(.998));
-            legEnv=printAt(0,cuv);
-        }else{
-            legEnv=focusAbstractSky(clamp(envUV,vec2(0.),vec2(1.)));
-        }
+        vec2 envUV=clamp(vec2(mix(.5,anchorUV.x,.35+.65*parallax)+dxy.x*.42,
+                              mix(horizonY,anchorUV.y,.30+.55*parallax)+dxy.y*.42),vec2(.004),vec2(.996));
+        vec3 legEnv=(envHas(2)&&params[168].w>.5)?textureLod(artEnv,envUV,1.5).rgb*envExp:focusAbstractSky(envUV);
         return mix(legEnv,fEnv,ft);
     }
     float uBase=mix(.5,anchorUV.x,.35+.65*parallax);
     float vBase=mix(horizonY,anchorUV.y,.30+.55*parallax);
-    vec2 envUV=vec2(uBase+dxy.x*.42,vBase+dxy.y*.42);
+    vec2 envUV=clamp(vec2(uBase+dxy.x*.42,vBase+dxy.y*.42),vec2(.004),vec2(.996));
     if(envHas(2)&&params[168].w>.5){
+        float lod=clamp(params[168].z,0.,1.)*2.6;
+        vec4 baked=textureLod(artEnv,envUV,lod);
+        if(baked.a>1e-6||dot(baked.rgb,vec3(1.))>1e-6)return baked.rgb*envExp;
         vec2 crop0=clamp(params[167].xy,vec2(0.),vec2(1.));
         float cropScale=clamp(params[167].z,.1,1.);
-        float envBlur=clamp(params[168].z,0.,1.);
-        vec2 cuv=clamp(crop0+clamp(envUV,vec2(0.),vec2(1.))*cropScale,vec2(.002),vec2(.998));
-        vec3 c0=printAt(0,cuv);
-        float rBlur=envBlur*.028*cropScale;
-        if(rBlur>1e-4){
-            vec3 cAvg=.25*(
-                printAt(0,clamp(cuv+vec2( rBlur, rBlur),vec2(.002),vec2(.998)))+
-                printAt(0,clamp(cuv+vec2(-rBlur, rBlur),vec2(.002),vec2(.998)))+
-                printAt(0,clamp(cuv+vec2( rBlur,-rBlur),vec2(.002),vec2(.998)))+
-                printAt(0,clamp(cuv+vec2(-rBlur,-rBlur),vec2(.002),vec2(.998)))
-            );
-            c0=mix(c0,cAvg,envBlur);
-        }
-        return c0;
+        return printAt(0,clamp(crop0+envUV*cropScale,vec2(.002),vec2(.998)));
     }
     vec3 pDusk=dot(params[129].rgb,vec3(1.))>1e-4?max(vec3(0.),params[129].rgb):vec3(.018,.026,.048);
     vec3 pWarm=dot(params[130].rgb,vec3(1.))>1e-4?max(vec3(0.),params[130].rgb):vec3(.86,.34,.10);
     vec3 pCool=dot(params[131].rgb,vec3(1.))>1e-4?max(vec3(0.),params[131].rgb):vec3(.09,.38,.62);
     vec3 pGlint=dot(params[132].rgb,vec3(1.))>1e-4?max(vec3(0.),params[132].rgb):vec3(.98,.88,.74);
-    vec2 uvc=clamp(envUV,vec2(0.),vec2(1.));
-    float elev=clamp(1.-uvc.y,0.,1.);
-    float horizBand=bell((uvc.y-horizonY)*4.5);
-    float sideT=smoothstep(.15,.85,uvc.x);
+    float elev=clamp(1.-envUV.y,0.,1.);
+    float horizBand=bell((envUV.y-horizonY)*4.5);
+    float sideT=smoothstep(.15,.85,envUV.x);
     vec3 dome=mix(pDusk*.35,mix(pCool,pWarm,sideT)*.42,smoothstep(0.,.75,1.-elev));
     dome+=mix(pCool,pWarm,.55)*horizBand*.28;
     if(envHas(1)){
@@ -302,6 +298,22 @@ vec3 lensShade(vec2 p,vec3 bg){
     vec2 q=(p-lens.xy)/radius;
     float r=length(q);
     if(r>=1.01)return bg;
+    // Measure local waveform envelope around lens.x so spherical magnification ALWAYS centers and
+    // fills ~74% of the crystal core boldly with glowing magnified fins in Listen, Focus, and Dock!
+    float prL;
+    float uLens=focusActive()?focusScreenXToF(lens.x,prL):clamp(lens.x/max(1.,size.x),0.,1.);
+    int jLens=clamp(int(uLens*189.),0,189);
+    float finCtrY=0.,finAmp=0.;
+    for(int dj=-2;dj<=2;dj++){
+        int jj=clamp(jLens+dj,0,189);
+        vec4 f0=finAt(0,jj),f1=finAt(1,jj);
+        finCtrY+=(f0.x+f1.x)*.1;
+        finAmp=max(finAmp,max(f0.y,f1.y));
+    }
+    vec2 magOrig=vec2(lens.x,finCtrY);
+    float magScaleY=clamp(finAmp/max(1.,radius*1.12),.18,.34);
+    float barrel=1.-.16*r*r;
+    vec2 sphereImg=vec2(q.x*(.42-.08*r*r),q.y*magScaleY*barrel);
     if(envAuthored()){
         vec2 focalOff=clamp(params[174].xy,vec2(-.5),vec2(.5));
         vec2 qf=clamp(q-focalOff*(1.-.35*r*r),vec2(-.98),vec2(.98));
@@ -312,103 +324,106 @@ vec3 lensShade(vec2 p,vec3 bg){
         vec3 I=vec3(0.,0.,-1.),V=vec3(0.,0.,1.);
         float ior=clamp(params[172].x,1.,1.8);
         float disp=clamp(params[172].y,0.,2.);
-        float eeRatio=clamp(params[172].z,0.,1.);
         float envReflG=clamp(params[172].w,0.,2.);
         vec3 tintCol=clamp(params[173].rgb,vec3(0.),vec3(2.));
         float transmitG=clamp(params[173].w,0.,2.);
-        float parallax=clamp(params[167].w,0.,1.);
         float held=lens.w*params[67].y;
         vec2 tilt=clamp((params[66].xy-lens.xy)/radius,vec2(-1.),vec2(1.));
         float hover=params[66].z==12.?params[67].x*bell(length(tilt)*1.32):0.;
-        float magGain=min(1.22,params[65].w*(.79+.105*held));
+        float magGain=min(1.18,params[65].w*(.82+.10*held));
         vec2 lensUV=lens.xy/max(vec2(1.),size);
-        float envMix=mix(.32+.42*parallax,.56,focusT());
-        float envGain=mix(.62,.88,focusT());
+        // Crystal-clear dark optical interior with vivid inverted cover jewel tucked only in lower meniscus!
+        float lowerPocket=smoothstep(.56,.92,q.y)*bell(q.x*2.2);
+        float envMix=mix(0.,mix(0.,.82,lowerPocket),focusT());
+        float envGain=mix(.20,mix(.12,1.65,lowerPocket),focusT());
         vec3 refracted;
         if(envHas(16)){
-            vec2 imgG;vec3 farG;
-            float etaG=clamp(ior,1.01,2.);
-            lensTraceRay(q,N,etaG,eeRatio,imgG,farG);
-            vec2 ptG=lens.xy+radius*mix(q,imgG,magGain);
-            vec3 envG=envSample(normalize(vec3(farG.xy,-max(.15,abs(farG.z)))),lensUV);
-            vec3 behindG=mix(ink(ptG),envG*envGain,envMix);
-            vec3 baseG=finsAt(ptG,behindG);
+            vec2 ptG=magOrig+radius*mix(q,sphereImg,magGain);
+            float covShift=(lensUV.x-.5)*.45;
+            vec2 covPocketUV=clamp(vec2(.5-q.x*.62+covShift,.86-max(0.,q.y-.48)*1.45),vec2(.06),vec2(.94));
+            vec3 envG=(!focusAbstract()&&envHas(2))?printAt(0,covPocketUV):envSample(vec3(q.x*.35,-q.y*.35,-.85),lensUV);
+            vec3 deepInterior=vec3(.0015,.004,.008)+ink(ptG)*.22;
+            vec3 behindG=mix(deepInterior,envG*envGain,envMix);
+            vec3 baseG=finsAtUnclipped(ptG,behindG);
             if(disp>1e-3){
-                float dEta=disp*.065;
-                vec2 imgR,imgB;vec3 farR,farB;
-                lensTraceRay(q,N,clamp(ior-dEta,1.01,2.),eeRatio,imgR,farR);
-                lensTraceRay(q,N,clamp(ior+dEta,1.01,2.),eeRatio,imgB,farB);
-                vec2 ptR=lens.xy+radius*mix(q,imgR,magGain);
-                vec2 ptB=lens.xy+radius*mix(q,imgB,magGain);
-                vec3 envR=envSample(normalize(vec3(farR.xy,-max(.15,abs(farR.z)))),lensUV);
-                vec3 envB=envSample(normalize(vec3(farB.xy,-max(.15,abs(farB.z)))),lensUV);
-                vec3 baseR=finsAt(ptR,mix(ink(ptR),envR*envGain,envMix));
-                vec3 baseB=finsAt(ptB,mix(ink(ptB),envB*envGain,envMix));
+                float dS=disp*.028;
+                vec2 ptR=magOrig+radius*mix(q,sphereImg*(1.-dS),magGain);
+                vec2 ptB=magOrig+radius*mix(q,sphereImg*(1.+dS),magGain);
+                vec3 baseR=finsAtUnclipped(ptR,mix(deepInterior,envG*envGain,envMix));
+                vec3 baseB=finsAtUnclipped(ptB,mix(deepInterior,envG*envGain,envMix));
                 refracted=vec3(baseR.r,baseG.g,baseB.b);
             }else{
                 refracted=baseG;
             }
         }else{
             vec3 env0=envSample(vec3(0.,0.,-1.),lensUV);
-            refracted=finsAt(p,mix(ink(p),env0*.52,.25+.30*parallax));
+            refracted=finsAtUnclipped(p,mix(vec3(.002,.005,.010),env0*.14,.08));
         }
         float r0=sq((ior-1.)/(ior+1.));
         float F=r0+(1.-r0)*pow5(1.-nz);
-        vec3 transmitted=refracted*(1.-F)*tintCol*transmitG;
+        float rimF=pow5(1.-nz);
+        vec3 transmitted=refracted*(1.-F*.75)*tintCol*transmitG*vec3(1.34,1.22,1.18);
         vec3 reflectedEnv=vec3(0.);
         vec3 specHi=vec3(0.);
         if(envHas(1)){
             vec3 R=reflect(I,N);
-            vec3 envDirR=normalize(vec3(R.x+tilt.x*(.08*hover+.14*held),R.y+tilt.y*(.08*hover+.14*held),-max(.15,abs(R.z))));
-            reflectedEnv=envSample(envDirR,lensUV)*envReflG;
+            vec3 envDirR=normalize(vec3(R.x+tilt.x*(.08*hover+.14*held),R.y+tilt.y*(.08*hover+.14*held),-max(.18,abs(R.z))));
+            // Strictly rim-only Fresnel reflection so center of crystal sphere stays razor-clear dark glass!
+            reflectedEnv=envSample(envDirR,lensUV)*envReflG*.36;
+            // Track authored light direction while clamping elevation off-center to upper glass rim (no center white dot!).
             vec3 L=envLightDir();
-            vec3 H=normalize(L+V);
+            vec3 Lrim=normalize(vec3(L.x,min(L.y,-.58),max(.32,L.z)));
+            vec3 H=normalize(Lrim+V);
             float ndh=max(0.,dot(N,H));
             float hiG=envHighlightGain();
-            float sp=(pow(ndh,mix(72.,112.,focusT()))*mix(1.25,.82,focusT())+pow(ndh,mix(16.,28.,focusT()))*mix(.22,.10,focusT()))*hiG;
-            float rimCatch=peak((r-.96)*52.)*smoothstep(-.15,.85,dot(q,L.xy))*hiG*.45;
-            specHi=envLightColor()*(sp+rimCatch);
+            float sp=(pow(ndh,96.)*1.05+pow(ndh,28.)*.12)*hiG*smoothstep(.35,.90,r);
+            float rimCatch=peak((r-.968)*82.)*smoothstep(-.10,.85,dot(q,Lrim.xy))*hiG*.65;
+            specHi=mix(pearl,envLightColor(),.35)*(sp+rimCatch);
         }
-        float ring=peak((r-.966)*84.);
-        float halo=peak((r-.855)*20.);
-        vec3 rimCol=envHas(1)?mix(envLightColor(),colorAt(p.x),.5):colorAt(p.x);
-        float upperDome=.65+.55*smoothstep(.25,-.85,q.y);
-        vec3 glass=transmitted+reflectedEnv*(F*1.05+.12)*upperDome+specHi;
-        glass+=rimCol*(.24*ring+.012*halo)*(.35+.65*envReflG);
+        float domeArc=bell((q.y+.86-.46*q.x*q.x)*36.)*bell((q.x+.08)*1.85);
+        float ring=peak((r-.968)*96.);
+        float halo=peak((r-.865)*24.);
+        vec3 rimCol=mix(copper,ice,sat(.46+.48*q.x));
+        float upperDome=.45+.55*smoothstep(.25,-.85,q.y);
+        vec3 glass=transmitted+reflectedEnv*(rimF*.85)*upperDome+specHi+pearl*domeArc*.44;
+        glass+=rimCol*(.56*ring+.018*halo);
         glass+=pearl*(hover+.8*held)*ring*bell(2.8*length(q-tilt));
-        glass*=.78+.22*smoothstep(.70,.86,r)+.20*bell(r*.95);
-        glass+=pearl*peak((r-.995)*110.)*(.08+.20*abs(q.y));
+        glass*=.84+.16*smoothstep(.70,.86,r)+.20*bell(r*.92);
+        glass+=pearl*peak((r-.994)*132.)*(.18+.36*abs(q.y));
         float a=smoothstep(-1.,1.,(1.-r)*radius);
         return mix(bg,glass,a);
     }
     vec3 n=vec3(q,sqrt(max(0.,1.-dot(q,q))));
-    vec3 I=vec3(0,0,-1), T=refract(I,n,1./1.26);
-    vec3 exitPoint=n-2.*dot(n,T)*T;
-    vec3 ray=refract(T,-exitPoint,1.26);
-    vec2 image=exitPoint.xy+ray.xy*((1.02+exitPoint.z)/max(.51,-ray.z));
-    // Roll the rim toward a positive radial magnification before the caustic fold.
-    image=mix(image,q*(.52-.08*r*r),smoothstep(.35,.96,r));
+    vec3 I=vec3(0,0,-1);
     float held=lens.w*params[67].y;
     vec2 tilt=clamp((params[66].xy-lens.xy)/radius,vec2(-1.),vec2(1.));
     float hover=params[66].z==12.?params[67].x*bell(length(tilt)*1.32):0.;
-    vec2 samplePt=lens.xy+radius*mix(q,image,min(1.22,params[65].w*(.79+.105*held)));
-    vec3 base=finsAt(samplePt,ink(samplePt));
+    float magGainLeg=min(1.18,params[65].w*(.82+.10*held));
+    vec2 samplePt=magOrig+radius*mix(q,sphereImg,magGainLeg);
+    vec2 ptR=magOrig+radius*mix(q,sphereImg*.976,magGainLeg);
+    vec2 ptB=magOrig+radius*mix(q,sphereImg*1.024,magGainLeg);
+    vec3 deepBg=vec3(.0012,.0035,.007)+ink(samplePt)*.24;
+    vec3 baseG=finsAtUnclipped(samplePt,deepBg);
+    vec3 baseR=finsAtUnclipped(ptR,deepBg);
+    vec3 baseB=finsAtUnclipped(ptB,deepBg);
+    vec3 base=vec3(baseR.r,baseG.g,baseB.b);
     float F=.047+.953*pow5(1.-n.z);
-    float ring=peak((r-.966)*87.);
-    float halo=peak((r-.849)*22.);
+    float rimF=pow5(1.-n.z);
+    float ring=peak((r-.966)*92.);
+    float halo=peak((r-.852)*24.);
     vec3 rim=mix(copper,ice,.45+.45*q.x);
     vec3 R=reflect(I,n);
     vec3 highlight=softbox(R+vec3(tilt*(.11*hover+.18*held),0.),p.x);
-    float soft=bell((q.y+.87-.48*q.x*q.x)*28.)*bell((q.x+.1)*1.87);
-    vec3 glass=base*(1.-F)*vec3(1.14,1.04,.99)+highlight*(F*.84+.003)+rim*(.42*ring+.009*halo)+pearl*soft*.34;
-    glass+=rim*.23*bell((r-.924)*41.)*pow(abs(q.x),4.);
-    glass+=vec3(1.32,.52,.05)*peak((q.x+.55)*50.)*bell((q.y+.67)*20.);
-    glass*=.61+.39*smoothstep(.72,.82,r)+.49*bell(r*.93);
-    glass+=pearl*peak((r-.954)*120.)*bell(3.*(q.x-.32));
-    glass+=rim*.124*bell((q.y-.91)*9.)+pearl*bell((q.x-.55)*31.)*bell((q.y+.65)*20.);
+    float soft=bell((q.y+.87-.48*q.x*q.x)*32.)*bell((q.x+.1)*1.87);
+    vec3 glass=base*(1.-F*.72)*vec3(1.32,1.20,1.16)+highlight*(rimF*.82)+rim*(.54*ring+.014*halo)+pearl*soft*.38;
+    glass+=rim*.26*bell((r-.924)*44.)*pow(abs(q.x),4.);
+    glass+=vec3(1.32,.46,.04)*peak((q.x+.55)*50.)*bell((q.y+.67)*20.);
+    glass*=.82+.18*smoothstep(.72,.84,r)+.24*bell(r*.93);
+    glass+=pearl*peak((r-.954)*124.)*bell(3.*(q.x-.32));
+    glass+=rim*.14*bell((q.y-.91)*9.)+pearl*bell((q.x-.55)*31.)*bell((q.y+.65)*20.);
     glass+=pearl*(hover+.8*held)*ring*bell(2.8*length(q-tilt));
     glass+=rim*held*halo*.35;
-    glass += pearl*peak((r-.997)*114.)*(.12+.34*abs(q.y));
+    glass+=pearl*peak((r-.997)*120.)*(.16+.36*abs(q.y));
     float a=smoothstep(-1.,1.,(1.-r)*radius);
     return mix(bg,glass,a);
 }
@@ -456,6 +471,7 @@ float poolFlux(vec2 ground,float phase,int table,float width){
     float lamp=.05+.95*pow(abs(a),5.);
     return .008*ca*lamp;
 }
+#include "ocean_common.glsl"
 #include "water.glsl"
 #include "objects.glsl"
 

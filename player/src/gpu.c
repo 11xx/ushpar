@@ -23,8 +23,38 @@ static const uint32_t resolve_frag[] = {
 #include "resolve_frag.inc"
 };
 
+static const uint32_t caustic_vert[] = {
+#include "caustic_vert.inc"
+};
+
+static const uint32_t caustic_frag[] = {
+#include "caustic_frag.inc"
+};
+
+static const uint32_t aot_bake_comp[] = {
+#include "aot_bake_comp.inc"
+};
+
+static const uint32_t art_bake_comp[] = {
+#include "art_bake_comp.inc"
+};
+
 static const SDL_GPUTextureFormat backdrop_format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 static const SDL_GPUTextureUsageFlags backdrop_usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+static const SDL_GPUTextureUsageFlags aot_usage =
+    SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+static const SDL_GPUTextureUsageFlags art_env_usage =
+    SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+
+enum {
+    GW_AOT_W = 256,
+    GW_AOT_H = 512,
+    GW_ART_ENV_W = 512,
+    GW_ART_ENV_H = 256,
+    GW_ART_ENV_MIPS = 5,
+    GW_CAUSTIC_GRID_X = 200,
+    GW_CAUSTIC_GRID_Y = 100,
+};
 
 enum {
     GW_ART_BYTES = GW_ART_W * GW_ART_H * 4,
@@ -105,10 +135,17 @@ struct gw_gpu_pool {
     SDL_GPUGraphicsPipeline *pipeline;
     SDL_GPUGraphicsPipeline *backdrop_pipeline;
     SDL_GPUGraphicsPipeline *resolve_pipeline;
+    SDL_GPUGraphicsPipeline *caustic_pipeline;
+    SDL_GPUComputePipeline *aot_pipeline;
+    SDL_GPUComputePipeline *art_bake_pipeline;
+    SDL_GPUTexture *aot_caustics;
+    SDL_GPUTexture *dummy_hdr;
     SDL_Thread *worker;
     SDL_Semaphore *request;
     _Atomic(pipeline_state) state;
     atomic_bool closing;
+    atomic_bool aot_ready;
+    atomic_bool dummy_ready;
     bool requested;
     bool configured;
 };
@@ -125,8 +162,16 @@ struct gw_gpu {
     SDL_GPUTexture *backdrop;
     uint32_t backdrop_w;
     uint32_t backdrop_h;
+    SDL_GPUTexture *caustics;
+    uint32_t caustics_w;
+    uint32_t caustics_h;
+    SDL_GPUTexture *art_env;
+    uint64_t art_env_revision;
+    bool art_env_valid;
+    bool caustics_valid;
     uint32_t scale_quarters;
     SDL_GPUSampler *sampler;
+    SDL_GPUSampler *mip_sampler;
     SDL_GPUTexture *art;
     SDL_GPUTexture *overlay;
     SDL_GPUTransferBuffer *overlay_upload;
@@ -211,8 +256,8 @@ static SDL_GPUGraphicsPipeline *create_pipeline(SDL_GPUDevice *device, SDL_GPUTe
     return pipeline;
 }
 
-static SDL_GPUTexture *create_texture(SDL_GPUDevice *device, uint32_t w, uint32_t h, SDL_GPUTextureUsageFlags usage,
-                                      SDL_GPUTextureFormat format) {
+static SDL_GPUTexture *create_texture_levels(SDL_GPUDevice *device, uint32_t w, uint32_t h, uint32_t levels,
+                                             SDL_GPUTextureUsageFlags usage, SDL_GPUTextureFormat format) {
     SDL_GPUTextureCreateInfo info = {
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = format,
@@ -220,9 +265,91 @@ static SDL_GPUTexture *create_texture(SDL_GPUDevice *device, uint32_t w, uint32_
         .width = w,
         .height = h,
         .layer_count_or_depth = 1,
-        .num_levels = 1,
+        .num_levels = levels,
     };
     return SDL_CreateGPUTexture(device, &info);
+}
+
+static SDL_GPUTexture *create_texture(SDL_GPUDevice *device, uint32_t w, uint32_t h, SDL_GPUTextureUsageFlags usage,
+                                      SDL_GPUTextureFormat format) {
+    return create_texture_levels(device, w, h, 1, usage, format);
+}
+
+static SDL_GPUGraphicsPipeline *create_caustic_pipeline(SDL_GPUDevice *device) {
+    SDL_GPUShaderCreateInfo vertex = {
+        .code = (const Uint8 *)caustic_vert,
+        .code_size = sizeof caustic_vert,
+        .entrypoint = "main",
+        .format = SDL_GPU_SHADERFORMAT_SPIRV,
+        .stage = SDL_GPU_SHADERSTAGE_VERTEX,
+        .num_uniform_buffers = GW_LAYERS + 1,
+    };
+    SDL_GPUShaderCreateInfo fragment = {
+        .code = (const Uint8 *)caustic_frag,
+        .code_size = sizeof caustic_frag,
+        .entrypoint = "main",
+        .format = SDL_GPU_SHADERFORMAT_SPIRV,
+        .stage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+        .num_uniform_buffers = 1,
+    };
+    SDL_GPUShader *vs = SDL_CreateGPUShader(device, &vertex);
+    if (!vs) {
+        return NULL;
+    }
+    SDL_GPUShader *fs = SDL_CreateGPUShader(device, &fragment);
+    if (!fs) {
+        SDL_ReleaseGPUShader(device, vs);
+        return NULL;
+    }
+    SDL_GPUColorTargetDescription target = {
+        .format = backdrop_format,
+        .blend_state =
+            {
+                .src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+                .dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+                .color_blend_op = SDL_GPU_BLENDOP_ADD,
+                .src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+                .dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+                .alpha_blend_op = SDL_GPU_BLENDOP_ADD,
+                .enable_blend = true,
+            },
+    };
+    SDL_GPUGraphicsPipelineCreateInfo info = {
+        .vertex_shader = vs,
+        .fragment_shader = fs,
+        .primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST,
+        .rasterizer_state =
+            {
+                .fill_mode = SDL_GPU_FILLMODE_FILL,
+                .cull_mode = SDL_GPU_CULLMODE_NONE,
+            },
+        .target_info =
+            {
+                .color_target_descriptions = &target,
+                .num_color_targets = 1,
+            },
+    };
+    SDL_GPUGraphicsPipeline *pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
+    SDL_ReleaseGPUShader(device, fs);
+    SDL_ReleaseGPUShader(device, vs);
+    return pipeline;
+}
+
+static SDL_GPUComputePipeline *create_compute_pipeline(SDL_GPUDevice *device, const uint32_t *code, size_t code_bytes,
+                                                       uint32_t samplers, uint32_t rw_textures, uint32_t uniforms) {
+    SDL_GPUComputePipelineCreateInfo info = {
+        .code = (const Uint8 *)code,
+        .code_size = code_bytes,
+        .entrypoint = "main",
+        .format = SDL_GPU_SHADERFORMAT_SPIRV,
+        .num_samplers = samplers,
+        .num_readwrite_storage_textures = rw_textures,
+        .num_uniform_buffers = uniforms,
+        .threadcount_x = 16,
+        .threadcount_y = 16,
+        .threadcount_z = 1,
+    };
+    return SDL_CreateGPUComputePipeline(device, &info);
 }
 
 static SDL_GPUTransferBuffer *create_transfer(SDL_GPUDevice *device, uint32_t bytes, SDL_GPUTransferBufferUsage usage) {
@@ -331,6 +458,8 @@ gw_gpu_pool *gw_gpu_pool_open(SDL_GPUDevice *device) {
     pool->device = device;
     atomic_init(&pool->state, COLD);
     atomic_init(&pool->closing, false);
+    atomic_init(&pool->aot_ready, false);
+    atomic_init(&pool->dummy_ready, false);
     return pool;
 }
 
@@ -346,6 +475,21 @@ void gw_gpu_pool_close(gw_gpu_pool *pool) {
     if (pool->request) {
         SDL_DestroySemaphore(pool->request);
     }
+    if (pool->aot_caustics) {
+        SDL_ReleaseGPUTexture(pool->device, pool->aot_caustics);
+    }
+    if (pool->dummy_hdr) {
+        SDL_ReleaseGPUTexture(pool->device, pool->dummy_hdr);
+    }
+    if (pool->art_bake_pipeline) {
+        SDL_ReleaseGPUComputePipeline(pool->device, pool->art_bake_pipeline);
+    }
+    if (pool->aot_pipeline) {
+        SDL_ReleaseGPUComputePipeline(pool->device, pool->aot_pipeline);
+    }
+    if (pool->caustic_pipeline) {
+        SDL_ReleaseGPUGraphicsPipeline(pool->device, pool->caustic_pipeline);
+    }
     if (pool->resolve_pipeline) {
         SDL_ReleaseGPUGraphicsPipeline(pool->device, pool->resolve_pipeline);
     }
@@ -358,8 +502,31 @@ void gw_gpu_pool_close(gw_gpu_pool *pool) {
     free(pool);
 }
 
+static void compile_aux_optical(gw_gpu_pool *pool) {
+    SDL_GPUDevice *device = pool->device;
+    if (SDL_GPUTextureSupportsFormat(device, backdrop_format, SDL_GPU_TEXTURETYPE_2D, backdrop_usage)) {
+        pool->dummy_hdr = create_texture(device, 1, 1, backdrop_usage, backdrop_format);
+        pool->caustic_pipeline = create_caustic_pipeline(device);
+    } else {
+        pool->dummy_hdr = create_texture(device, 1, 1, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+                                         SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
+    }
+    if (SDL_GPUTextureSupportsFormat(device, backdrop_format, SDL_GPU_TEXTURETYPE_2D, aot_usage)) {
+        pool->aot_caustics = create_texture(device, GW_AOT_W, GW_AOT_H, aot_usage, backdrop_format);
+        if (pool->aot_caustics) {
+            pool->aot_pipeline = create_compute_pipeline(device, aot_bake_comp, sizeof aot_bake_comp, 0, 1, 0);
+        }
+    }
+    if (SDL_GPUTextureSupportsFormat(device, backdrop_format, SDL_GPU_TEXTURETYPE_2D, art_env_usage)) {
+        pool->art_bake_pipeline = create_compute_pipeline(device, art_bake_comp, sizeof art_bake_comp, 1, 1, 0);
+    }
+}
+
 static bool compile_native(gw_gpu_pool *pool) {
-    pool->pipeline = create_pipeline(pool->device, pool->target_format, glass_frag, sizeof glass_frag, 2);
+    pool->pipeline = create_pipeline(pool->device, pool->target_format, glass_frag, sizeof glass_frag, 5);
+    if (pool->pipeline) {
+        compile_aux_optical(pool);
+    }
     atomic_store(&pool->state, pool->pipeline ? NATIVE : FAILED);
     return pool->pipeline != NULL;
 }
@@ -370,7 +537,7 @@ static bool compile_adaptive(gw_gpu_pool *pool) {
         return SDL_SetError("GPU cannot render and sample an RGBA16F backdrop");
     }
     SDL_GPUGraphicsPipeline *backdrop =
-        create_pipeline(device, backdrop_format, backdrop_frag, sizeof backdrop_frag, 2);
+        create_pipeline(device, backdrop_format, backdrop_frag, sizeof backdrop_frag, 5);
     if (!backdrop) {
         return false;
     }
@@ -379,7 +546,7 @@ static bool compile_adaptive(gw_gpu_pool *pool) {
         return false;
     }
     SDL_GPUGraphicsPipeline *resolve =
-        create_pipeline(device, pool->target_format, resolve_frag, sizeof resolve_frag, 3);
+        create_pipeline(device, pool->target_format, resolve_frag, sizeof resolve_frag, 6);
     if (!resolve) {
         SDL_ReleaseGPUGraphicsPipeline(device, backdrop);
         return false;
@@ -492,10 +659,20 @@ static gw_gpu *open_target(SDL_Window *window, SDL_GPUDevice *device, gw_gpu_poo
     if (!g->sampler) {
         goto fail;
     }
+    SDL_GPUSamplerCreateInfo mip_sampler = sampler;
+    mip_sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    g->mip_sampler = SDL_CreateGPUSampler(g->device, &mip_sampler);
+    if (!g->mip_sampler) {
+        goto fail;
+    }
     g->art = create_texture(g->device, GW_ART_W, GW_ART_H, SDL_GPU_TEXTUREUSAGE_SAMPLER,
                             SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM);
     if (!g->art) {
         goto fail;
+    }
+    if (SDL_GPUTextureSupportsFormat(g->device, backdrop_format, SDL_GPU_TEXTURETYPE_2D, art_env_usage)) {
+        g->art_env = create_texture_levels(g->device, GW_ART_ENV_W, GW_ART_ENV_H, GW_ART_ENV_MIPS, art_env_usage,
+                                           backdrop_format);
     }
     return g;
 fail:
@@ -539,8 +716,17 @@ void gw_gpu_close(gw_gpu *gpu) {
             gpu->dirty_upload = NULL;
             gpu->dirty_upload_bytes = 0;
         }
+        if (gpu->art_env) {
+            SDL_ReleaseGPUTexture(gpu->device, gpu->art_env);
+        }
+        if (gpu->caustics) {
+            SDL_ReleaseGPUTexture(gpu->device, gpu->caustics);
+        }
         if (gpu->art) {
             SDL_ReleaseGPUTexture(gpu->device, gpu->art);
+        }
+        if (gpu->mip_sampler) {
+            SDL_ReleaseGPUSampler(gpu->device, gpu->mip_sampler);
         }
         if (gpu->sampler) {
             SDL_ReleaseGPUSampler(gpu->device, gpu->sampler);
@@ -705,6 +891,29 @@ static bool backdrop_matches(const gw_gpu *g, const draw_plan *plan, const gw_un
                same_bytes(k->data.aurora.aurora, &scene->params[128], sizeof k->data.aurora.aurora);
     }
     return false;
+}
+
+static bool ensure_caustics(gw_gpu *g, const draw_plan *plan) {
+    if (!g->pool->caustic_pipeline || (g->window && !plan->want_present)) {
+        return true;
+    }
+    uint32_t w = (uint32_t)plan->w > 1u ? ((uint32_t)plan->w + 1u) / 2u : 1u;
+    uint32_t h = (uint32_t)plan->h > 1u ? ((uint32_t)plan->h + 1u) / 2u : 1u;
+    if (g->caustics && g->caustics_w == w && g->caustics_h == h) {
+        return true;
+    }
+    SDL_GPUTexture *tex = create_texture(g->device, w, h, backdrop_usage, backdrop_format);
+    if (!tex) {
+        return false;
+    }
+    if (g->caustics) {
+        SDL_ReleaseGPUTexture(g->device, g->caustics);
+    }
+    g->caustics = tex;
+    g->caustics_w = w;
+    g->caustics_h = h;
+    g->caustics_valid = false;
+    return true;
 }
 
 static bool ensure_backdrop(gw_gpu *g, const draw_plan *plan) {
@@ -920,8 +1129,105 @@ static bool record_uploads(gw_gpu *g, SDL_GPUCommandBuffer *cmd, SDL_GPUTransfer
     return true;
 }
 
+typedef struct aux_run {
+    bool cleared_dummy;
+    bool ran_aot;
+    bool ran_art_bake;
+    bool ran_caustic;
+    double aot_ms;
+    double art_bake_ms;
+    double caustic_ms;
+} aux_run;
+
+static bool record_aux_passes(gw_gpu *g, SDL_GPUCommandBuffer *cmd, const draw_plan *plan, const gw_uniforms *scene,
+                              bool reuse_backdrop, aux_run *aux) {
+    *aux = (aux_run){0};
+    gw_gpu_pool *pool = g->pool;
+    if (pool->dummy_hdr && !atomic_load(&pool->dummy_ready)) {
+        SDL_GPUColorTargetInfo clr = {
+            .texture = pool->dummy_hdr,
+            .clear_color = {0.0f, 0.0f, 0.0f, 0.0f},
+            .load_op = SDL_GPU_LOADOP_CLEAR,
+            .store_op = SDL_GPU_STOREOP_STORE,
+            .cycle = true,
+        };
+        SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &clr, 1, NULL);
+        if (!pass) {
+            return false;
+        }
+        SDL_EndGPURenderPass(pass);
+        aux->cleared_dummy = true;
+    }
+    if (pool->aot_pipeline && pool->aot_caustics && !atomic_load(&pool->aot_ready)) {
+        Uint64 t0 = SDL_GetTicksNS();
+        SDL_GPUStorageTextureReadWriteBinding rw = {
+            .texture = pool->aot_caustics,
+            .mip_level = 0,
+            .layer = 0,
+            .cycle = true,
+        };
+        SDL_GPUComputePass *cp = SDL_BeginGPUComputePass(cmd, &rw, 1, NULL, 0);
+        if (!cp) {
+            return false;
+        }
+        SDL_BindGPUComputePipeline(cp, pool->aot_pipeline);
+        SDL_DispatchGPUCompute(cp, GW_AOT_W / 16u, GW_AOT_H / 16u, 1u);
+        SDL_EndGPUComputePass(cp);
+        aux->ran_aot = true;
+        aux->aot_ms = (double)(SDL_GetTicksNS() - t0) * 1e-6;
+    }
+    if (pool->art_bake_pipeline && g->art_env &&
+        (plan->need_art || !g->art_env_valid || g->art_env_revision != plan->art_revision)) {
+        Uint64 t0 = SDL_GetTicksNS();
+        SDL_GPUStorageTextureReadWriteBinding rw = {
+            .texture = g->art_env,
+            .mip_level = 0,
+            .layer = 0,
+            .cycle = true,
+        };
+        SDL_GPUComputePass *cp = SDL_BeginGPUComputePass(cmd, &rw, 1, NULL, 0);
+        if (!cp) {
+            return false;
+        }
+        SDL_GPUTextureSamplerBinding src = {.texture = g->art, .sampler = g->sampler};
+        SDL_BindGPUComputePipeline(cp, pool->art_bake_pipeline);
+        SDL_BindGPUComputeSamplers(cp, 0, &src, 1);
+        SDL_DispatchGPUCompute(cp, GW_ART_ENV_W / 16u, GW_ART_ENV_H / 16u, 1u);
+        SDL_EndGPUComputePass(cp);
+        SDL_GenerateMipmapsForGPUTexture(cmd, g->art_env);
+        aux->ran_art_bake = true;
+        aux->art_bake_ms = (double)(SDL_GetTicksNS() - t0) * 1e-6;
+    }
+    bool glass_style = isfinite(scene->params[1][3]) && scene->params[1][3] < 0.5f;
+    if (pool->caustic_pipeline && g->caustics && !reuse_backdrop && glass_style && plan->w >= 8 && plan->h >= 8) {
+        Uint64 t0 = SDL_GetTicksNS();
+        SDL_PushGPUVertexUniformData(cmd, 0, scene->params, (Uint32)sizeof scene->params);
+        for (Uint32 bank = 0; bank < GW_LAYERS; ++bank) {
+            SDL_PushGPUVertexUniformData(cmd, bank + 1, scene->fins[bank], (Uint32)sizeof scene->fins[bank]);
+        }
+        SDL_PushGPUFragmentUniformData(cmd, 0, scene->params, (Uint32)sizeof scene->params);
+        SDL_GPUColorTargetInfo target = {
+            .texture = g->caustics,
+            .clear_color = {0.0f, 0.0f, 0.0f, 0.0f},
+            .load_op = SDL_GPU_LOADOP_CLEAR,
+            .store_op = SDL_GPU_STOREOP_STORE,
+            .cycle = true,
+        };
+        SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(cmd, &target, 1, NULL);
+        if (!pass) {
+            return false;
+        }
+        SDL_BindGPUGraphicsPipeline(pass, pool->caustic_pipeline);
+        SDL_DrawGPUPrimitives(pass, (Uint32)GW_CAUSTIC_GRID_X * (Uint32)GW_CAUSTIC_GRID_Y * 6u, 3u, 0u, 0u);
+        SDL_EndGPURenderPass(pass);
+        aux->ran_caustic = true;
+        aux->caustic_ms = (double)(SDL_GetTicksNS() - t0) * 1e-6;
+    }
+    return true;
+}
+
 static bool record_pass(gw_gpu *g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target,
-                        SDL_GPUGraphicsPipeline *pipeline) {
+                        SDL_GPUGraphicsPipeline *pipeline, const aux_run *aux) {
     SDL_GPUColorTargetInfo destination = {
         .texture = target,
         .load_op = SDL_GPU_LOADOP_DONT_CARE,
@@ -932,28 +1238,41 @@ static bool record_pass(gw_gpu *g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *ta
     if (!pass) {
         return false;
     }
+    gw_gpu_pool *pool = g->pool;
+    SDL_GPUTexture *fallback_tex = pool->dummy_hdr ? pool->dummy_hdr : g->art;
+    SDL_GPUTexture *caustic_tex = (g->caustics && (g->caustics_valid || aux->ran_caustic)) ? g->caustics : fallback_tex;
+    SDL_GPUTexture *aot_tex =
+        (pool->aot_caustics && (atomic_load(&pool->aot_ready) || aux->ran_aot)) ? pool->aot_caustics : fallback_tex;
+    SDL_GPUTexture *env_tex = (g->art_env && (g->art_env_valid || aux->ran_art_bake)) ? g->art_env : fallback_tex;
+    SDL_GPUSampler *env_smp = (g->art_env && (g->art_env_valid || aux->ran_art_bake)) ? g->mip_sampler : g->sampler;
     SDL_GPUTextureSamplerBinding bindings[] = {
         {.texture = g->overlay, .sampler = g->sampler},
         {.texture = g->art, .sampler = g->sampler},
+        {.texture = caustic_tex, .sampler = g->sampler},
+        {.texture = aot_tex, .sampler = g->sampler},
+        {.texture = env_tex, .sampler = env_smp},
         {.texture = g->backdrop, .sampler = g->sampler},
     };
     SDL_BindGPUGraphicsPipeline(pass, pipeline);
-    SDL_BindGPUFragmentSamplers(pass, 0, bindings, g->scale_quarters != 4 && target != g->backdrop ? 3 : 2);
+    SDL_BindGPUFragmentSamplers(pass, 0, bindings, g->scale_quarters != 4 && target != g->backdrop ? 6 : 5);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
     return true;
 }
 
-static bool record_draw(gw_gpu *g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *target, const gw_uniforms *scene,
-                        bool reuse_backdrop) {
+static bool record_draw(gw_gpu *g, SDL_GPUCommandBuffer *cmd, const draw_plan *plan, SDL_GPUTexture *target,
+                        const gw_uniforms *scene, bool reuse_backdrop, aux_run *aux) {
     /* Uniforms persist across passes on one command buffer. Each slot has a portable limit of 4 KiB. */
     static_assert(sizeof scene->params <= 4096 && sizeof scene->fins[0] <= 4096, "uniform slot size");
+    if (!record_aux_passes(g, cmd, plan, scene, reuse_backdrop, aux)) {
+        return false;
+    }
     for (Uint32 bank = 0; bank < GW_LAYERS; ++bank) {
         SDL_PushGPUFragmentUniformData(cmd, bank + 1, scene->fins[bank], (Uint32)sizeof scene->fins[bank]);
     }
     if (g->scale_quarters == 4) {
         SDL_PushGPUFragmentUniformData(cmd, 0, scene->params, (Uint32)sizeof scene->params);
-        return record_pass(g, cmd, target, g->pool->pipeline);
+        return record_pass(g, cmd, target, g->pool->pipeline, aux);
     }
 
     float params[GW_PARAMS][4];
@@ -961,10 +1280,10 @@ static bool record_draw(gw_gpu *g, SDL_GPUCommandBuffer *cmd, SDL_GPUTexture *ta
     params[GW_BACKDROP_SCALE][0] = (float)g->overlay_w / (float)g->backdrop_w;
     params[GW_BACKDROP_SCALE][1] = (float)g->overlay_h / (float)g->backdrop_h;
     SDL_PushGPUFragmentUniformData(cmd, 0, params, (Uint32)sizeof params);
-    if (!reuse_backdrop && !record_pass(g, cmd, g->backdrop, g->pool->backdrop_pipeline)) {
+    if (!reuse_backdrop && !record_pass(g, cmd, g->backdrop, g->pool->backdrop_pipeline, aux)) {
         return false;
     }
-    return record_pass(g, cmd, target, g->pool->resolve_pipeline);
+    return record_pass(g, cmd, target, g->pool->resolve_pipeline, aux);
 }
 
 static bool record_download(gw_gpu *g, SDL_GPUCommandBuffer *cmd, uint32_t w, uint32_t h) {
@@ -991,6 +1310,7 @@ static void invalidate_uploads(gw_gpu *g, bool art_uploaded, bool overlay_upload
         SDL_ReleaseGPUTexture(g->device, g->art);
         g->art = NULL;
         g->art_resident = false;
+        g->art_env_valid = false;
     }
     if (overlay_uploaded) {
         release_overlay(g);
@@ -1158,7 +1478,7 @@ static bool paint_live(gw_gpu *g, const draw_plan *plan, const gw_uniforms *scen
 }
 
 static void commit_draw(gw_gpu *gpu, const draw_plan *plan, const gw_uniforms *scene, bool target,
-                        bool reuse_backdrop) {
+                        bool reuse_backdrop, const aux_run *aux, double draw_ms) {
     if (plan->need_art) {
         gpu->art_revision = plan->art_revision;
         gpu->art_resident = true;
@@ -1167,6 +1487,25 @@ static void commit_draw(gw_gpu *gpu, const draw_plan *plan, const gw_uniforms *s
         gpu->overlay_revision = plan->overlay_revision;
         gpu->overlay_resident = true;
     }
+    if (aux->cleared_dummy) {
+        atomic_store(&gpu->pool->dummy_ready, true);
+    }
+    if (aux->ran_aot) {
+        atomic_store(&gpu->pool->aot_ready, true);
+        gpu->stats.aot_bakes++;
+        gpu->stats.last_aot_bake_ms = aux->aot_ms;
+    }
+    if (aux->ran_art_bake) {
+        gpu->art_env_revision = plan->art_revision;
+        gpu->art_env_valid = true;
+        gpu->stats.art_bakes++;
+        gpu->stats.last_art_bake_ms = aux->art_bake_ms;
+    }
+    if (aux->ran_caustic) {
+        gpu->caustics_valid = true;
+        gpu->stats.caustic_passes++;
+        gpu->stats.last_caustic_ms = aux->caustic_ms;
+    }
     if (!target) {
         gpu->backdrop_valid = false;
         gpu->stats.copy_only++;
@@ -1174,6 +1513,7 @@ static void commit_draw(gw_gpu *gpu, const draw_plan *plan, const gw_uniforms *s
         gpu->ready = true;
         presented(gpu);
         gpu->stats.draws++;
+        gpu->stats.last_draw_ms = draw_ms;
         if (reuse_backdrop) {
             gpu->stats.backdrop_reuses++;
         } else if (gpu->scale_quarters != 4) {
@@ -1188,6 +1528,7 @@ static void commit_draw(gw_gpu *gpu, const draw_plan *plan, const gw_uniforms *s
 bool gw_gpu_draw_region(gw_gpu *gpu, int w, int h, const gw_uniforms *scene, const uint8_t *overlay,
                         uint64_t overlay_revision, const uint8_t *art, uint64_t art_revision, uint8_t *out,
                         const SDL_Rect *dirty) {
+    Uint64 draw_start_ns = SDL_GetTicksNS();
     if (gpu) {
         gpu->submitted = false;
     }
@@ -1203,7 +1544,7 @@ bool gw_gpu_draw_region(gw_gpu *gpu, int w, int h, const gw_uniforms *scene, con
     }
     SDL_GPUTransferBuffer *art_stage = NULL;
     SDL_GPUTransferBuffer *overlay_stage = NULL;
-    if (!ensure_backdrop(gpu, &plan) ||
+    if (!ensure_backdrop(gpu, &plan) || !ensure_caustics(gpu, &plan) ||
         !prepare_uploads(gpu, &plan, overlay, art, out != NULL, &art_stage, &overlay_stage)) {
         return false;
     }
@@ -1235,6 +1576,7 @@ bool gw_gpu_draw_region(gw_gpu *gpu, int w, int h, const gw_uniforms *scene, con
     bool scaled = gpu->scale_quarters != 4;
     bool reuse_backdrop = false;
     bool backdrop_rendered = false;
+    aux_run aux = {0};
     if (plan.need_art || plan.need_overlay) {
         uploaded = record_uploads(gpu, cmd, art_stage, overlay_stage, &plan);
         if (art_stage) {
@@ -1248,7 +1590,7 @@ bool gw_gpu_draw_region(gw_gpu *gpu, int w, int h, const gw_uniforms *scene, con
         reuse_backdrop = scaled && backdrop_matches(gpu, &plan, scene);
         backdrop_rendered = scaled && !reuse_backdrop;
     }
-    if ((target && !record_draw(gpu, cmd, target, scene, reuse_backdrop)) ||
+    if ((target && !record_draw(gpu, cmd, &plan, target, scene, reuse_backdrop, &aux)) ||
         (!gpu->window && out && !record_download(gpu, cmd, (uint32_t)plan.w, (uint32_t)plan.h))) {
         goto abort_cmd;
     }
@@ -1261,7 +1603,8 @@ bool gw_gpu_draw_region(gw_gpu *gpu, int w, int h, const gw_uniforms *scene, con
         invalidate_backdrop(gpu, backdrop_rendered);
         return false;
     }
-    commit_draw(gpu, &plan, scene, target != NULL, reuse_backdrop);
+    double draw_ms = (double)(SDL_GetTicksNS() - draw_start_ns) * 1e-6;
+    commit_draw(gpu, &plan, scene, target != NULL, reuse_backdrop, &aux, draw_ms);
     return (!gpu->window && out) ? read_offscreen(gpu, out, plan.bytes) : true;
 
 abort_cmd:

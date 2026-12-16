@@ -53,7 +53,10 @@ enum gw_param {
     GW_FOCUS_PATH_B = 178, /* wave-depth path z_near, z_far, focal_px, depth_y_tilt */
     GW_FOCUS_PATH_C = 179, /* wave-depth path scale_near, scale_far, phase_rad, crossing_guard */
     GW_FOCUS_LENS = 180, /* curved-path seek lens x, y, z_depth_norm, radius */
-    GW_FOCUS_CHROME = 181 /* chrome_fade, shelf_fade, control_scale, minimal_mode */
+    GW_FOCUS_CHROME = 181, /* chrome_fade, shelf_fade, control_scale, minimal_mode */
+    GW_WAVE_GEOM = 182, /* taper_strength [0..1], taper_span, dock_mode [0|1], caustic_gain [0..2] */
+    GW_OPTICAL_EXT = 183, /* water_amp [0..2], caustic_sharpness [0.5..2], obsidian_contrast [0.5..2], env_exposure */
+    GW_ART_META = 184 /* mean_luma, focal_u, focal_v, bright_key */
 };
 typedef struct gw_focus_point {
     float x, y, z, z_norm, scale, slope;
@@ -61,6 +64,7 @@ typedef struct gw_focus_point {
 /* All boxes are x,y,w,h in output pixels. Fins are three rows in order, front first.
  * Each contains center y, vertical radius and horizontal radius in physical pixels, and signed dx/dy. */
 void gw_layout_build(gw_layout *l, const gw_frame *f, int w, int h, gw_style style, bool reduced);
+void gw_layout_apply_dock(gw_layout *l, const gw_frame *f, gw_style style);
 void gw_layout_apply_focus(gw_layout *l, const gw_frame *f, gw_style style, const gw_focus_hints *hints, float progress);
 void gw_focus_lens_update(gw_layout *l, float progress);
 bool gw_focus_path_build(const gw_layout *l, usp_path *path_out, usp_path_camera *cam_out);
@@ -69,6 +73,8 @@ bool gw_focus_pick_u(const gw_layout *l, float px, float py, bool has_prev, floa
                      float *out_dist_px);
 void gw_apply_focus_uniforms(gw_uniforms *u, const gw_layout *l, const gw_frame *f, const gw_focus_hints *hints,
                              float progress, bool seeking);
+void gw_apply_optical_uniforms(gw_uniforms *u, const gw_layout *l, gw_placement placement,
+                               const gw_optical_tuning *tuning);
 bool gw_software(int w, int h, const gw_uniforms *u, const uint8_t *overlay, const uint8_t *atlas, uint8_t *out);
 
 #ifdef __cplusplus

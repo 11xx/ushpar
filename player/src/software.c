@@ -2678,32 +2678,35 @@ bool gw_software(int w, int h, const gw_uniforms *u, const uint8_t *overlay, con
         }
     }
 
+    bool is_dock = !sleeve && gw_finite(u->params[GW_WAVE_GEOM][2], 0.0f) > 0.5f;
     /* 5. Main cover (slot 0 or empty placeholder) */
     if (style == GW_GROOVE) {
         gw_soft_groove(w, h, u, atlas, out);
-    } else {
+    } else if (!is_dock) {
         gw_draw_cover(w, h, main_art, atlas, has_current ? 0 : -1, scale, sleeve, true, false, ext.cover_edge,
                       ext.cover_tint, 0.0f, 0.0f, false, 0.0f, 0.0f, gw_finite(u->params[136][0], 0.0f), out);
     }
 #if !defined(GW_SINGLE_LOUPE) || GW_SINGLE_LOUPE
     gw_loupe(w, h, u, out);
 #endif
-    gw_draw_footer_line(w, h, footer_box, sleeve, out);
+    if (!is_dock) {
+        gw_draw_footer_line(w, h, footer_box, sleeve, out);
 
-    /* 3. Time track & volume rail + physical amber/glass bead (both Glasswave and Sleeve) */
-    gw_draw_track(w, h, track_box, pos, scale, sleeve, accent, accent_power, seek_hover, seek_press, ext.orb_amber,
-                  out);
-    const float *bead = u->params[GW_VOLUME_MATERIAL];
-    float bead_edge = bead[2] > .5f ? gw_clampf(gw_finite(bead[0], 1), 0, 2) : 1;
-    float bead_tint = bead[2] > .5f ? gw_clampf(gw_finite(bead[1], 1), 0, 2) : ext.orb_amber;
-    gw_draw_volume(w, h, vol_box, volume, scale, sleeve, ext.vol_enabled, vol_hover, vol_press, bead_tint, bead_edge,
-                   ext.has_ptr, ext.ptr_x, ext.ptr_y, out);
+        /* 3. Time track & volume rail + physical amber/glass bead (both Glasswave and Sleeve) */
+        gw_draw_track(w, h, track_box, pos, scale, sleeve, accent, accent_power, seek_hover, seek_press, ext.orb_amber,
+                      out);
+        const float *bead = u->params[GW_VOLUME_MATERIAL];
+        float bead_edge = bead[2] > .5f ? gw_clampf(gw_finite(bead[0], 1), 0, 2) : 1;
+        float bead_tint = bead[2] > .5f ? gw_clampf(gw_finite(bead[1], 1), 0, 2) : ext.orb_amber;
+        gw_draw_volume(w, h, vol_box, volume, scale, sleeve, ext.vol_enabled, vol_hover, vol_press, bead_tint, bead_edge,
+                       ext.has_ptr, ext.ptr_x, ext.ptr_y, out);
 
-    if (play_enabled && finish) {
-        gw_key_face(w, h, play_box, finish, u, play_hover, gw_maxf(play_press, ext.play_disp), out);
-    } else {
-        gw_draw_play_orb(w, h, play_box, playing, play_hover, play_press, ext.play_disp, ext.play_age, ext.orb_amber,
-                         ext.has_ptr, ext.ptr_x, ext.ptr_y, scale, sleeve, play_enabled, out);
+        if (play_enabled && finish) {
+            gw_key_face(w, h, play_box, finish, u, play_hover, gw_maxf(play_press, ext.play_disp), out);
+        } else {
+            gw_draw_play_orb(w, h, play_box, playing, play_hover, play_press, ext.play_disp, ext.play_age, ext.orb_amber,
+                             ext.has_ptr, ext.ptr_x, ext.ptr_y, scale, sleeve, play_enabled, out);
+        }
     }
 
     if (u->params[137][2] > 0) {

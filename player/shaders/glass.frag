@@ -3,7 +3,7 @@
 #include "bindings.glsl"
 
 #ifdef GW_RESOLVE
-layout(set=2,binding=2) uniform sampler2D lowerScene;
+layout(set=2,binding=5) uniform sampler2D lowerScene;
 #endif
 #include "environment.glsl"
 #include "groove.glsl"
@@ -46,7 +46,8 @@ void main(){
     if(experience<.5){
         c=lensShade(p,c);
         float x=p.x-lens.x;
-        float rayEnd=focusActive()?mix(rule.y+rule.w,min(params[138].y-10.*unitPx,lens.y+lens.z+26.*unitPx),focusT()):(rule.y+rule.w);
+        float dockMode=params[182].z;
+        float rayEnd=dockMode>.5?(lens.y+lens.z+12.*unitPx):(focusActive()?mix(rule.y+rule.w,min(params[138].y-10.*unitPx,lens.y+lens.z+28.*unitPx),focusT()):(rule.y+rule.w));
         float ray=step(lens.y-lens.z-4.*unitPx,p.y)*step(p.y,rayEnd);
         c+=(vec3(3.,1.35,.48)*bell(x/(1.65*unitPx))+.4*copper*peak(x/(6.*unitPx)))*ray;
     }
@@ -64,8 +65,9 @@ void main(){
         float rail=bell((p.y-rule.y-22.*unitPx)/(56.*unitPx));
         c*=1.-.84*ends*max(safe,rail);
     }
+    bool isDock=experience<.5&&params[182].z>.5;
     if(experience==2.) c=grooveSurface(inCover(p),c);
-    else {
+    else if(!isDock) {
         float coverFade=(experience<.5&&focusActive())?(1.-smoothstep(0.,.55,focusT())):1.;
         if(coverFade>1e-4){
             vec3 cov=c;
@@ -89,6 +91,7 @@ void main(){
 #if !defined(GW_SINGLE_LOUPE) || GW_SINGLE_LOUPE
     if(params[140].x+params[140].y>.5)c=loupeShade(p,c);
 #endif
+    if(!isDock){
     c=score(p,c);
     if(params[22].x<.5){
         float d=length(p-playBox.xy-.5*playBox.zw)-.5*playBox.z;
@@ -130,6 +133,8 @@ void main(){
         }
     }
     c=volumeGlass(p,c);
+    }
+    int dragged=isDock?0:int(params[9].z);
     for(int k=15;k<=16;k++){
         vec4 b=params[k];
         if(b.z>0.){

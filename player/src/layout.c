@@ -495,11 +495,11 @@ void gw_layout_apply_focus(gw_layout *l, const gw_frame *f, gw_style style, cons
     float foot_y = lerp_f(l->footer.y, h, clamp_f(ft * 1.35f, 0.0f, 1.0f));
     l->footer = box(l->footer.x, foot_y, l->footer.w, fmaxf(0.0f, h - foot_y));
 
-    /* Wave band & baseline sit cleanly below the distant sky horizon so the focal subject is framed. */
-    float base_y_focus = clamp_f((waterline_y - 0.032f) * h, 0.34f * h, 0.56f * h);
-    float wave_h_focus = fminf(0.36f * h, fmaxf(l->wave.h, 0.30f * h));
-    float wave_y_focus = fmaxf(0.08f * h, base_y_focus - 0.54f * wave_h_focus);
-    float radius_focus = fminf(0.36f * wave_h_focus, 96.0f * s);
+    /* Wave band & baseline sweep boldly across the full viewport (edge-to-edge, dramatic depth!). */
+    float base_y_focus = clamp_f((waterline_y - 0.042f) * h, 0.36f * h, 0.54f * h);
+    float wave_h_focus = fminf(0.44f * h, fmaxf(l->wave.h, 0.38f * h));
+    float wave_y_focus = fmaxf(0.06f * h, base_y_focus - 0.56f * wave_h_focus);
+    float radius_focus = fminf(0.34f * wave_h_focus, 114.0f * s);
     l->wave = lerp_box(l->wave, box(0.0f, wave_y_focus, w, wave_h_focus), smooth_t);
     l->line = lerp_f(l->line, base_y_focus, smooth_t);
     l->radius = lerp_f(l->radius, radius_focus, smooth_t);
@@ -542,26 +542,20 @@ void gw_layout_apply_focus(gw_layout *l, const gw_frame *f, gw_style style, cons
     float near_focus = fmaxf(key_d_focus * 0.85f + 24.0f * s, 118.0f * s);
     float tr_hit_focus = 64.0f * s;
 
-    /* Populate USP_PATH_WAVE_DEPTH parameters guaranteeing strict monotone screen-X mapping. */
+    /* Straight horizontal Focus axis (ZERO Z-axis serpentine warp toward/away from camera).
+     * The waveform runs cleanly edge-to-edge on a straight stage line while its 3D spiraling glass
+     * fins rise and fall organically up and down across the ocean, matching 09-Focus.png & 01-Listen.png. */
     float focal = fmaxf(w, h) * 1.15f;
-    float z_near = focal * 0.11f;
-    float z_far = -focal * 0.17f;
-    float z_mid = 0.5f * (z_near + z_far);
-    float k0 = focal / fmaxf(1.0f, focal - z_mid);
-    float cx = 0.5f * w;
-    float wx0 = cx + (l->track.x - cx) / k0;
-    float wx1 = cx + (l->track.x + l->track.w - cx) / k0;
-    l->focus_path_a[0] = wx0;
-    l->focus_path_a[1] = wx1;
+    l->focus_path_a[0] = 0.0f;
+    l->focus_path_a[1] = w;
     l->focus_path_a[2] = base_y_focus / fmaxf(1.0f, h);
-    l->focus_path_a[3] = 1.5f;
-    l->focus_path_b[0] = z_near;
-    l->focus_path_b[1] = z_far;
+    l->focus_path_a[3] = 0.0f;
+    l->focus_path_b[0] = 0.0f;
+    l->focus_path_b[1] = 0.0f;
     l->focus_path_b[2] = focal;
-    /* Sweep near crests higher and dip the far center trough slightly lower to frame the horizon feature. */
-    l->focus_path_b[3] = 0.036f * h;
-    l->focus_path_c[0] = 1.18f;
-    l->focus_path_c[1] = 0.72f;
+    l->focus_path_b[3] = 0.0f;
+    l->focus_path_c[0] = 1.0f;
+    l->focus_path_c[1] = 1.0f;
     l->focus_path_c[2] = 0.0f;
     l->focus_path_c[3] = 0.14f;
 
@@ -612,11 +606,101 @@ void gw_layout_apply_focus(gw_layout *l, const gw_frame *f, gw_style style, cons
     gw_focus_lens_update(l, progress);
 }
 
+void gw_layout_apply_dock(gw_layout *l, const gw_frame *f, gw_style style) {
+    if (!l || !f || style != GW_GLASS || l->width < 1.0f || l->height < 1.0f) {
+        return;
+    }
+    float w = l->width, h = l->height;
+    float s = fmaxf(0.25f, fminf(w / 720.0f, h / 110.0f));
+    l->scale = s;
+    l->portrait = false;
+    l->visible = 0;
+    l->artwork = (gw_box){0};
+    l->hero = (gw_box){0};
+    l->byline = (gw_box){0};
+    l->dial = (gw_box){0};
+    l->volume = (gw_box){0};
+    l->footer = (gw_box){0.0f, h, w, 0.0f};
+    memset(l->cards, 0, sizeof l->cards);
+    memset(l->covers, 0, sizeof l->covers);
+
+    float pad_x = clamp_f(w * 0.020f, 4.0f, 20.0f);
+    float wave_h = fmaxf(14.0f, h * 0.94f);
+    l->wave = box(0.0f, 0.0f, w, wave_h);
+    l->line = h * 0.48f;
+    l->radius = clamp_f(h * 0.38f, 10.0f, 52.0f);
+    l->track = box(pad_x, fmaxf(l->line + 4.0f, h * 0.86f), fmaxf(8.0f, w - 2.0f * pad_x), 2.0f);
+
+    bool active = f->connected && f->count > 0;
+    bool has_seek = false;
+    for (int i = 0; i < l->n; ++i) {
+        if (l->control[i].action == GW_SEEK) {
+            l->control[i].rect = box(0.0f, 0.0f, w, h);
+            l->control[i].enabled = active && f->can_seek && f->duration > 0.0;
+            has_seek = true;
+        } else {
+            /* Keep non-seek actions focus-transferable across projections with zero pointer hitboxes. */
+            l->control[i].rect = (gw_box){0};
+        }
+    }
+    if (!has_seek) {
+        add(l, box(0.0f, 0.0f, w, h), GW_SEEK, 0, active && f->can_seek && f->duration > 0.0, "Seek");
+    }
+}
+
 static void put_vec4(float dst[4], float x, float y, float z, float w) {
     dst[0] = x;
     dst[1] = y;
     dst[2] = z;
     dst[3] = w;
+}
+
+void gw_apply_optical_uniforms(gw_uniforms *u, const gw_layout *l, gw_placement placement,
+                               const gw_optical_tuning *tuning) {
+    if (!u || !l) {
+        return;
+    }
+    float caustic_gain = tuning ? clamp_f(finite_f(tuning->caustic_gain, 1.0f), 0.0f, 2.0f) : 1.0f;
+    float caustic_sharp = tuning ? clamp_f(finite_f(tuning->caustic_sharpness, 1.0f), 0.5f, 2.0f) : 1.0f;
+    float water_amp = tuning ? clamp_f(finite_f(tuning->water_amp, 1.0f), 0.0f, 2.0f) : 1.0f;
+    float obsidian_contrast = tuning ? clamp_f(finite_f(tuning->obsidian_contrast, 1.0f), 0.5f, 2.0f) : 1.0f;
+    float env_exposure = tuning ? clamp_f(finite_f(tuning->env_exposure, 1.0f), 0.25f, 2.0f) : 1.0f;
+    float default_taper = (placement == GW_DOCK) ? 1.0f : 0.0f;
+    float taper = (tuning && isfinite(tuning->taper_override) && tuning->taper_override >= 0.0f)
+                      ? clamp_f(tuning->taper_override, 0.0f, 1.0f)
+                      : default_taper;
+    float dock_mode = (placement == GW_DOCK) ? 1.0f : 0.0f;
+
+    put_vec4(u->params[GW_WAVE_GEOM], taper, 0.24f, dock_mode, caustic_gain);
+    put_vec4(u->params[GW_OPTICAL_EXT], water_amp, caustic_sharp, obsidian_contrast, env_exposure);
+
+    /* Apply bounded spindle/cone taper directly to fin geometry so GPU, caustics, and CPU stay bit-locked. */
+    if (taper > 1e-4f) {
+        const float pi = 3.14159265358979323846f;
+        for (int i = 0; i < GW_FINS; ++i) {
+            float ui = ((float)i + 0.5f) / (float)GW_FINS;
+            float s = sinf(pi * ui);
+            if (s < 0.0f) {
+                s = 0.0f;
+            }
+            /* Fuller sculpted middle + smooth conical spindle collapse in outer 14% ends (matches 03-Library dock!). */
+            float tip_l = clamp_f(ui / 0.14f, 0.0f, 1.0f);
+            float tip_r = clamp_f((1.0f - ui) / 0.14f, 0.0f, 1.0f);
+            float tip_l_s = tip_l * tip_l * (3.0f - 2.0f * tip_l);
+            float tip_r_s = tip_r * tip_r * (3.0f - 2.0f * tip_r);
+            float spindle = powf(s, 0.50f) * tip_l_s * tip_r_s;
+            float h_scale = lerp_f(1.0f, 0.03f + 0.97f * spindle, taper);
+            float w_scale = lerp_f(1.0f, 0.48f + 0.52f * spindle, taper);
+            float c_pull = (1.0f - spindle) * taper;
+            for (int k = 0; k < GW_LAYERS; ++k) {
+                float *fin = u->fins[k][i];
+                fin[0] = lerp_f(fin[0], l->line, c_pull);
+                fin[1] *= h_scale;
+                fin[2] *= w_scale;
+                fin[3] *= lerp_f(1.0f, 0.35f + 0.65f * spindle, taper);
+            }
+        }
+    }
 }
 
 void gw_apply_focus_uniforms(gw_uniforms *u, const gw_layout *l, const gw_frame *f, const gw_focus_hints *hints,
@@ -740,43 +824,33 @@ void gw_apply_focus_uniforms(gw_uniforms *u, const gw_layout *l, const gw_frame 
     float b_mask = authored_env ? u->params[GW_OPTICS_OVERRIDES][3] : 31.0f;
     put_vec4(u->params[GW_OPTICS_OVERRIDES], b_fx, b_fy, lerp_f(b_sub, 1.30f, ft), b_mask);
 
-    /* 3. Modulate fin poses along USP_PATH_WAVE_DEPTH (indexed by parametric f_i matching shader inverse). */
-    float x0 = l->focus_path_a[0], x1 = l->focus_path_a[1];
+    /* 3. Sculpt Focus 3D spiraling fin heights along the straight horizontal stage axis:
+     * gentle dip under the centered artwork focal subject, lush rising vertical crests on the
+     * left and right with crisp uniform fin rhythm (just like 01-Listen.png & 09-Focus.png). */
     float base_y = l->focus_path_a[2] * l->height;
-    float und = l->focus_path_a[3];
-    float z_near = l->focus_path_b[0], z_far = l->focus_path_b[1];
-    float z_mid = 0.5f * (z_near + z_far), z_amp = 0.5f * (z_near - z_far);
-    float phase = l->focus_path_c[2];
     float wl_px = eff_wl * l->height;
-    float y_min_clamp = 0.08f * l->height;
+    float y_min_clamp = 0.07f * l->height;
     float y_max_clamp = fminf(l->height - 24.0f * l->scale, wl_px + 0.14f * l->height);
 
     for (int i = 0; i < GW_FINS; ++i) {
         float fi = ((float)i + 0.5f) / (float)GW_FINS;
-        float theta = 6.28318530718f * und * fi + phase;
-        float wx = x0 + (x1 - x0) * fi;
-        float wz = z_mid + z_amp * sinf(theta);
-        float tx = x1 - x0;
-        float tz = 6.28318530718f * und * z_amp * cosf(theta);
-        gw_focus_point fp;
-        focus_project_point(l, wx, base_y, wz, tx, 0.0f, tz, fi, &fp);
+        float right_crest = expf(-((fi - 0.84f) * (fi - 0.84f)) / 0.024f) * ft;
+        float left_crest = expf(-((fi - 0.16f) * (fi - 0.16f)) / 0.024f) * ft;
+        float center_dip = expf(-((fi - 0.50f) * (fi - 0.50f)) / 0.028f) * ft;
+        float amp_env = 1.0f + 0.44f * right_crest + 0.24f * left_crest - 0.30f * center_dip;
+        float arch_y = (-0.115f * right_crest - 0.038f * left_crest + 0.036f * center_dip) * l->height;
 
         for (int k = 0; k < GW_LAYERS; ++k) {
             float *fin = u->fins[k][i];
             float dy_rel = fin[0] - l->line;
-            float hh = fin[1] * fp.scale;
-            float hw = fin[2] * fp.scale;
-            /* Lower fin edges dip beneath waterline_y for submerged Snell refraction + Beer-Lambert absorption;
-               near side crests lift slightly while the far center valley stays low to frame the horizon. */
-            float bank_y = (float)(k - 1) * 5.0f * l->scale * ft;
-            float crest_lift = (0.5f - fp.z_norm) * 0.022f * l->height * ft;
-            float dip_bias = (0.014f + 0.018f * fp.z_norm) * l->height * ft + crest_lift;
-            float target_y = fp.y + dy_rel * fp.scale + bank_y + dip_bias;
+            float hh = fin[1] * amp_env;
+            float hw = fin[2] * lerp_f(1.0f, 1.04f, ft);
+            float bank_y = (float)(k - 1) * 3.0f * l->scale * ft;
+            float target_y = base_y + dy_rel * amp_env + bank_y + arch_y;
             target_y = clamp_f(target_y, y_min_clamp + 0.25f * hh, y_max_clamp);
             fin[0] = lerp_f(fin[0], target_y, ft);
             fin[1] = hh;
             fin[2] = hw;
-            fin[3] = clamp_f(fin[3] + fp.slope * 0.32f, -0.75f, 0.75f);
         }
     }
 }

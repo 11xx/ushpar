@@ -146,15 +146,16 @@ typedef struct gw_opt_ctx {
     float focus_path_x0, focus_path_x1, focus_path_und;
     float focus_z_near, focus_z_far, focus_focal_px, focus_phase;
     float focus_chrome_fade, focus_shelf_fade;
+    bool dock_mode;
 } gw_opt_ctx;
 
 static inline bool gw_opt_has(const gw_opt_ctx *c, int bit) {
     return (c->mask & bit) != 0;
 }
 
-static const gw_v3 GW_OPT_COPPER = {1.0f, 0.246f, 0.043f};
-static const gw_v3 GW_OPT_ICE = {0.039f, 0.574f, 0.805f};
-static const gw_v3 GW_OPT_PEARL = {1.0f, 0.921f, 0.818f};
+static const gw_v3 GW_OPT_COPPER = {1.0f, 0.195f, 0.010f};
+static const gw_v3 GW_OPT_ICE = {0.010f, 0.625f, 0.955f};
+static const gw_v3 GW_OPT_PEARL = {1.0f, 0.935f, 0.845f};
 
 static inline gw_v3 gw_opt_print_at(const uint8_t *atlas, int slot, gw_v2 uv) {
     if (!atlas || slot < 0 || slot >= GW_TRACKS) {
@@ -188,15 +189,17 @@ static inline gw_v3 gw_opt_print_at(const uint8_t *atlas, int slot, gw_v2 uv) {
 
 static inline gw_v3 gw_opt_color_at(const gw_opt_ctx *c, float x) {
     float t = gw_smoothstep(-0.036f, 0.063f, (x - c->lens.x) / gw_maxf(1.0f, c->size.x));
+    gw_v3 base = gw_v3_mix(GW_OPT_COPPER, GW_OPT_ICE, t);
     if (gw_finite(c->u->params[137][2], 0.0f) == 0.0f) {
-        return gw_v3_mix(GW_OPT_COPPER, GW_OPT_ICE, t);
+        return base;
     }
     gw_v4 p122 = gw_opt_p4(c->u, 122);
     gw_v4 p123 = gw_opt_p4(c->u, 123);
     gw_v3 lamp = gw_v3_mix(gw_v3_make(p122.x, p122.y, p122.z), gw_v3_make(p123.x, p123.y, p123.z), t);
     float luma = lamp.x * 0.2126f + lamp.y * 0.7152f + lamp.z * 0.0722f;
-    gw_v3 m = gw_v3_mix(gw_v3_make(luma, luma, luma), lamp, p123.w);
-    return gw_v3_make(gw_maxf(0.0f, m.x) * p122.w, gw_maxf(0.0f, m.y) * p122.w, gw_maxf(0.0f, m.z) * p122.w);
+    gw_v3 m = gw_v3_mix(gw_v3_make(luma, luma, luma), lamp, gw_maxf(0.95f, p123.w));
+    gw_v3 pal = gw_v3_make(gw_maxf(0.0f, m.x) * p122.w, gw_maxf(0.0f, m.y) * p122.w, gw_maxf(0.0f, m.z) * p122.w);
+    return gw_v3_mix(base, pal, 0.18f);
 }
 
 static inline gw_v3 gw_opt_softbox(const gw_opt_ctx *c, gw_v3 R, float x) {
@@ -347,30 +350,21 @@ static inline gw_v3 gw_opt_focus_artwork_sky(const gw_opt_ctx *c, gw_v2 uv) {
         return atm;
     }
     float horizon_y = gw_clampf(c->horizon_y, 0.18f, 0.55f);
-    float focal_u = c->focus_focal_u;
-    float aspect = c->size.x / gw_maxf(1.0f, c->size.y);
-    float art_cx = gw_lerpf(0.5f, focal_u, 0.22f);
-    float art_h = gw_maxf(0.28f, horizon_y * 1.24f);
-    float art_w = gw_clampf(art_h / gw_maxf(0.45f, aspect) * 1.06f, 0.28f, 0.85f);
-    float au = (uv.x - art_cx) / art_w + 0.5f;
-    float av = (uv.y - (horizon_y - 0.72f * art_h)) / art_h;
-    gw_v2 core_uv = {gw_clampf(au, 0.015f, 0.985f), gw_clampf(av, 0.015f, 0.985f)};
-    gw_v3 art_col = gw_opt_print_at(c->atlas, 0, core_uv);
-    float over_x = gw_maxf(0.0f, fabsf(au - 0.5f) - 0.40f);
-    gw_v3 sky = art_col;
-    if (over_x > 1e-4f) {
-        gw_v3 e0 = gw_opt_print_at(c->atlas, 0, gw_v2_make(core_uv.x, gw_clampf(av - 0.06f, 0.015f, 0.985f)));
-        gw_v3 e1 = gw_opt_print_at(c->atlas, 0, gw_v2_make(core_uv.x, gw_clampf(av + 0.06f, 0.015f, 0.985f)));
-        gw_v3 edge_col = gw_v3_scale(gw_v3_add(gw_v3_add(art_col, e0), e1), 1.0f / 3.0f);
-        float wing_blend = gw_smoothstep(0.0f, 0.45f, over_x);
-        float far_atten = 1.0f - 0.52f * gw_smoothstep(0.15f, 0.95f, over_x);
-        sky = gw_v3_mix(art_col, gw_v3_add(gw_v3_scale(edge_col, 0.62f * far_atten), gw_v3_scale(atm, 0.42f)), wing_blend);
-    }
-    float t_fade = gw_smoothstep(0.0f, 0.14f, uv.y);
-    float x_fade = 1.0f - 0.86f * gw_smoothstep(0.36f, 0.98f, fabsf(uv.x - art_cx) * 2.0f);
-    sky = gw_v3_scale(sky, gw_maxf(0.04f, t_fade * x_fade));
-    float h_seam = gw_opt_bell((uv.y - horizon_y) * 18.0f);
-    sky = gw_v3_add(sky, gw_v3_scale(gw_v3_mix(atm, sky, 0.55f), h_seam * 0.10f));
+    float sky_h = gw_maxf(16.0f, horizon_y * c->size.y);
+    float cover_px = sky_h * 1.16f;
+    float dx_cover = (uv.x - 0.5f) * c->size.x / cover_px;
+    float au = dx_cover + 0.5f;
+    float av = (uv.y * c->size.y + (cover_px - sky_h) * 0.45f) / cover_px;
+    gw_v3 core = gw_opt_print_at(c->atlas, 0, gw_v2_make(gw_clampf(au, 0.004f, 0.996f), gw_clampf(av, 0.004f, 0.996f)));
+    float adx = fabsf(dx_cover);
+    float wing_t = gw_smoothstep(0.29f, 0.55f, adx);
+    float far_dark = 1.0f - 0.92f * gw_smoothstep(0.36f, 0.96f, adx);
+    float edge_u = dx_cover < 0.0f ? 0.08f : 0.92f;
+    gw_v3 border = gw_opt_print_at(c->atlas, 0, gw_v2_make(edge_u, gw_clampf(av, 0.05f, 0.95f)));
+    gw_v3 sky = gw_v3_mix(core, gw_v3_scale(border, 0.52f * far_dark), wing_t);
+    float outer_vig = 1.0f - 0.85f * gw_smoothstep(0.24f, 0.52f, fabsf(uv.x - 0.5f));
+    float top_soft = gw_smoothstep(0.0f, 0.09f, uv.y);
+    sky = gw_v3_scale(sky, gw_lerpf(0.38f, 1.0f, outer_vig) * gw_lerpf(0.30f, 1.0f, top_soft));
     return gw_v3_make(gw_maxf(0.0f, sky.x), gw_maxf(0.0f, sky.y), gw_maxf(0.0f, sky.z));
 }
 
@@ -380,24 +374,10 @@ static inline gw_v3 gw_opt_focus_backdrop(const gw_opt_ctx *c, gw_v2 p, gw_v3 ba
     }
     gw_v2 uv = {p.x / gw_maxf(1.0f, c->size.x), p.y / gw_maxf(1.0f, c->size.y)};
     float horizon_y = gw_clampf(c->horizon_y, 0.18f, 0.55f);
-    float waterline_y = gw_clampf(c->focus_waterline_y, 0.28f, 0.68f);
     gw_v3 sky_col = gw_opt_focus_artwork_sky(c, uv);
-    float below_hor = gw_smoothstep(-0.004f, 0.006f, uv.y - horizon_y);
-    gw_v3 col = sky_col;
-    if (below_hor > 1e-4f) {
-        float sea_t = gw_clampf((uv.y - horizon_y) / gw_maxf(0.04f, waterline_y - horizon_y), 0.0f, 1.4f);
-        float rip = (0.004f + 0.012f * sea_t) *
-                    sinf(uv.y * 190.0f / gw_maxf(0.12f, sea_t + 0.12f) - c->clock_time * 2.2f + sinf(uv.x * 24.0f) * 1.8f);
-        float rip_x = (0.002f + 0.008f * sea_t) * cosf(uv.y * 140.0f + uv.x * 32.0f + c->clock_time * 1.6f);
-        gw_v2 ref_uv = {gw_clampf(uv.x + rip_x, 0.01f, 0.99f),
-                        gw_clampf(horizon_y - (uv.y - horizon_y) * 0.95f + rip, 0.01f, horizon_y - 0.004f)};
-        gw_v3 ref_col = gw_opt_focus_artwork_sky(c, ref_uv);
-        float sh_s = sinf(uv.y * 220.0f + c->clock_time * 2.4f + uv.x * 11.0f);
-        float shimmer = 0.58f + 0.42f * sh_s * sh_s;
-        gw_v3 dist_sea = gw_v3_mix(gw_v3_make(0.0012f, 0.0030f, 0.0055f), gw_v3_scale(ref_col, 0.62f + 0.42f * shimmer),
-                                   0.82f * (1.0f - 0.34f * gw_clampf(sea_t, 0.0f, 1.0f)));
-        col = gw_v3_mix(sky_col, dist_sea, below_hor);
-    }
+    float below_hor = gw_smoothstep(-0.003f, 0.005f, uv.y - horizon_y);
+    gw_v3 deep_obs = {0.0009f, 0.0022f, 0.0042f};
+    gw_v3 col = gw_v3_mix(sky_col, deep_obs, below_hor);
     return gw_v3_mix(base_ink, col, c->focus_t);
 }
 
@@ -744,7 +724,7 @@ static gw_v3 gw_opt_laminate(const gw_opt_ctx *c, gw_v3 behind, gw_v2 p, int ban
         float r0 = gw_opt_sq((index - 1.0f) / (index + 1.0f));
         float F = gw_lerpf(r0, 1.0f, gw_opt_pow5(1.0f - N.z));
         gw_v3 fl = gw_opt_fin_light(c, &fin, p, i, dye, R, B, F, escape);
-        if (c->focus_active) {
+        if (c->focus_active && fabsf(c->focus_z_near - c->focus_z_far) > 1e-3f) {
             float zn = gw_clampf((gw_opt_focus_bank_z(c, i, f_coord) - c->focus_z_far) /
                                      gw_maxf(1.0f, c->focus_z_near - c->focus_z_far),
                                  0.0f, 1.0f);
@@ -1775,15 +1755,19 @@ static bool gw_software_optics(int w, int h, const gw_uniforms *u, const uint8_t
     c.focus_phase = gw_finite(u->params[GW_FOCUS_PATH_C][2], 0.0f);
     c.focus_chrome_fade = gw_clampf(gw_finite(u->params[GW_FOCUS_CHROME][0], 1.0f), 0.0f, 1.0f);
     c.focus_shelf_fade = gw_clampf(gw_finite(u->params[GW_FOCUS_CHROME][1], 1.0f), 0.0f, 1.0f);
+    c.dock_mode = gw_finite(u->params[GW_WAVE_GEOM][2], 0.0f) > 0.5f;
 
     gw_v4 hero_box = gw_opt_p4(u, 138), byline_box = gw_opt_p4(u, 139);
-    float cover_fade = c.focus_active ? (1.0f - gw_smoothstep(0.0f, 0.55f, c.focus_t)) : 1.0f;
-    float shelf_fade = c.focus_active ? c.focus_shelf_fade : 1.0f;
+    float cover_fade = c.dock_mode ? 0.0f : (c.focus_active ? (1.0f - gw_smoothstep(0.0f, 0.55f, c.focus_t)) : 1.0f);
+    float shelf_fade = c.dock_mode ? 0.0f : (c.focus_active ? c.focus_shelf_fade : 1.0f);
     float ray_end =
-        c.focus_active
-            ? gw_lerpf(c.rule.y + c.rule.w,
-                       gw_minf(hero_box.y - 10.0f * c.unit_px, c.lens.y + c.lens.z + 26.0f * c.unit_px), c.focus_t)
-            : (c.rule.y + c.rule.w);
+        c.dock_mode
+            ? (c.lens.y + c.lens.z + 12.0f * c.unit_px)
+            : (c.focus_active
+                   ? gw_lerpf(c.rule.y + c.rule.w,
+                              gw_minf(hero_box.y - 10.0f * c.unit_px, c.lens.y + c.lens.z + 28.0f * c.unit_px),
+                              c.focus_t)
+                   : (c.rule.y + c.rule.w));
 
     gw_v4 main_art = gw_opt_p4(u, 4);
     bool has_main_art = gw_finite(u->params[17][0], 0.0f) > 0.0f;
@@ -1855,41 +1839,43 @@ static bool gw_software_optics(int w, int h, const gw_uniforms *u, const uint8_t
                 }
                 col = gw_v3_mix(col, cov, cover_fade);
             }
-            col = gw_opt_score(&c, p, col);
-            if (!play_avail) {
-                if (c.play_box.z > 0.0f) {
-                    float dd = gw_v2_len(gw_v2_make(px - c.play_box.x - 0.5f * c.play_box.z,
-                                                    py - c.play_box.y - 0.5f * c.play_box.w)) -
-                               0.5f * c.play_box.z;
-                    col = gw_v3_mix(col, gw_v3_make(0.079f, 0.082f, 0.092f), 1.0f - gw_smoothstep(-0.6f, 0.6f, dd));
+            if (!c.dock_mode) {
+                col = gw_opt_score(&c, p, col);
+                if (!play_avail) {
+                    if (c.play_box.z > 0.0f) {
+                        float dd = gw_v2_len(gw_v2_make(px - c.play_box.x - 0.5f * c.play_box.z,
+                                                        py - c.play_box.y - 0.5f * c.play_box.w)) -
+                                   0.5f * c.play_box.z;
+                        col = gw_v3_mix(col, gw_v3_make(0.079f, 0.082f, 0.092f), 1.0f - gw_smoothstep(-0.6f, 0.6f, dd));
+                    }
+                } else if (finish < 0.5f) {
+                    col = gw_opt_play_glass(&c, p, col);
                 }
-            } else if (finish < 0.5f) {
-                col = gw_opt_play_glass(&c, p, col);
-            }
-            if (shelf_fade > 1e-4f) {
-                for (int k = 0; k < vis_covers; ++k) {
-                    if (k + 1 != dragged) {
-                        gw_v3 sc = gw_opt_sleeve(&c, p, col, covers[k], k + 1);
-                        col = gw_v3_mix(col, sc, shelf_fade);
+                if (shelf_fade > 1e-4f) {
+                    for (int k = 0; k < vis_covers; ++k) {
+                        if (k + 1 != dragged) {
+                            gw_v3 sc = gw_opt_sleeve(&c, p, col, covers[k], k + 1);
+                            col = gw_v3_mix(col, sc, shelf_fade);
+                        }
                     }
                 }
-            }
-            if (dragged > 0 && dragged <= vis_covers) {
-                gw_v4 origin = covers[dragged - 1];
-                float cut = gw_opt_round_box(gw_v2_make(px - origin.x - 0.5f * origin.z, py - origin.y - 0.5f * origin.w),
-                                             gw_v2_make(0.5f * origin.z, 0.5f * origin.w), 0.09f * origin.z);
-                col = gw_v3_add(col, gw_v3_scale(GW_OPT_PEARL, 0.20f * gw_opt_bell(cut / gw_maxf(1.0f, c.unit_px))));
-                gw_v4 gap = gw_opt_p4(u, 21);
-                if (gap.z > 0.0f) {
-                    float gx = gap.x + gw_opt_step((float)dragged, gw_finite(u->params[9][3], 0.0f)) * gap.z - 4.0f * c.unit_px;
-                    float gz = gw_clampf(py, gap.y + 7.0f * c.unit_px, gap.y + gap.w - 18.0f * c.unit_px);
-                    float dgx = gw_v2_len(gw_v2_make(px - gx, py - gz));
-                    col = gw_v3_add(col, gw_v3_scale(gw_v3_make(1.0f, 0.48f, 0.18f),
-                                                     0.31f * gw_opt_peak(dgx / (5.0f * c.unit_px)) +
-                                                         1.32f * gw_opt_bell(dgx / (1.75f * c.unit_px))));
+                if (dragged > 0 && dragged <= vis_covers) {
+                    gw_v4 origin = covers[dragged - 1];
+                    float cut = gw_opt_round_box(gw_v2_make(px - origin.x - 0.5f * origin.z, py - origin.y - 0.5f * origin.w),
+                                                 gw_v2_make(0.5f * origin.z, 0.5f * origin.w), 0.09f * origin.z);
+                    col = gw_v3_add(col, gw_v3_scale(GW_OPT_PEARL, 0.20f * gw_opt_bell(cut / gw_maxf(1.0f, c.unit_px))));
+                    gw_v4 gap = gw_opt_p4(u, 21);
+                    if (gap.z > 0.0f) {
+                        float gx = gap.x + gw_opt_step((float)dragged, gw_finite(u->params[9][3], 0.0f)) * gap.z - 4.0f * c.unit_px;
+                        float gz = gw_clampf(py, gap.y + 7.0f * c.unit_px, gap.y + gap.w - 18.0f * c.unit_px);
+                        float dgx = gw_v2_len(gw_v2_make(px - gx, py - gz));
+                        col = gw_v3_add(col, gw_v3_scale(gw_v3_make(1.0f, 0.48f, 0.18f),
+                                                         0.31f * gw_opt_peak(dgx / (5.0f * c.unit_px)) +
+                                                             1.32f * gw_opt_bell(dgx / (1.75f * c.unit_px))));
+                    }
                 }
+                col = gw_opt_volume_glass(&c, p, col);
             }
-            col = gw_opt_volume_glass(&c, p, col);
             if (box15.z > 0.0f && box15.z < 0.5f * c.size.x) {
                 float p66z = gw_finite(u->params[66][2], 0.0f);
                 if (p66z != 9.0f && p66z != 5.0f && p66z != 13.0f) {
