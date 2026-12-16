@@ -11,7 +11,7 @@ cd "$stage"
 export PKG_CONFIG_PATH="$stage/relocated/lib/pkgconfig:$HOME/.local/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
 export SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
 export XDG_CACHE_HOME="$stage/cache"
-for module in ushpar ushpar-gishur ushpar-author ushpar-package ushpar-player-contract ushpar-player ushpar-player-tools; do
+for module in ushpar ushpar-registry ushpar-gishur ushpar-author ushpar-package ushpar-player-contract ushpar-player ushpar-player-tools; do
     pkg-config --validate "$module"
     test "$(realpath "$(pkg-config --variable=prefix "$module")")" = "$stage/relocated"
 done
@@ -28,6 +28,25 @@ int main(void) {
     static usp_program plan;
     read_design(&plan);
     return strcmp(plan.manifest.id,"glasswave") || usp_find_site(&plan,"play") < 0;
+}
+C
+cat > registry.c <<'C'
+#include <ushpar/player_contract.h>
+#include <ushpar/registry.h>
+#include <string.h>
+int main(void) {
+#ifdef __cplusplus
+    usp_registry r = {};
+#else
+    usp_registry r = {0};
+#endif
+    const usp_provider *lens = gw_crystal_provider();
+    const char *caps[] = {"crystal"};
+    if (!usp_registry_freeze(&r, lens, 1, caps, 1, NULL)) {
+        return 1;
+    }
+    const usp_provider *registered = usp_registry_find(&r, "player", "crystal", 1);
+    return registered != lens || strcmp(registered->contract->role, "lens");
 }
 C
 cat > inspector.c <<'C'
@@ -85,6 +104,14 @@ design=relocated/share/ushpar/designs/glasswave.ush
 flags=(-Wall -Wextra -Wpedantic -Werror -ffp-contract=off)
 "${CC:-cc}" -std=c11 "${flags[@]}" minimal.c design.c $(pkg-config --cflags --libs ushpar) -o minimal
 ./minimal
+if nm minimal | grep -E ' usp_(registry|instance)_'; then exit 1; fi
+registry_flags=$(pkg-config --cflags --libs ushpar-registry ushpar-player-contract)
+"${CC:-cc}" -std=c11 "${flags[@]}" registry.c $registry_flags -o registry
+./registry
+cp registry.c registry.cpp
+"${CXX:-c++}" -std=c++26 "${flags[@]}" -Dsignals=public -Dslots= -Demit= registry.cpp $registry_flags -o registry-cpp
+./registry-cpp
+if readelf -d registry-cpp | grep -E 'NEEDED.*(SDL|vulkan|umber|json-c)'; then exit 1; fi
 if readelf -d minimal | grep -E 'NEEDED.*(SDL|vulkan|umber|json-c)'; then exit 1; fi
 "${CC:-cc}" -std=c11 "${flags[@]}" inspector.c $(pkg-config --cflags --libs ushpar-player-contract ushpar-package ushpar-author) -o inspector
 ./inspector glasswave.ushpack

@@ -119,6 +119,12 @@ Span invariants:
 - `binding.span` covers the exact trimmed expression slice matching `binding.expression`.
 - `deps` entries have `kind: "signal"` (`name`, `type`) or `kind: "param"` (`name` as `site.param`, `site`, `param`, `type: "scalar"`).
 
+For extra player crystals, each site includes a [native contract](registry.md)
+with owner, version, role and fields. Each field reports its unit, type,
+accepted literal range, default (or `"host"` for a layout-dependent default)
+and permitted input mask. Bit zero is the first program signal. The seek
+lens has a different role and retains its own schema.
+
 ## Revision hashes and concurrency
 
 `hash` is computed over the exact source bytes (`usp_hash`). `--revision` accepts 16 hex digits with an optional `0x` prefix. Both `set` and `bind` check three conditions.

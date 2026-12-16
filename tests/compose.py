@@ -156,6 +156,22 @@ def player():
         assert doc["id"] == name
         assert bytes(EXAMPLES) not in (Path(name) / "origins.json").read_bytes()
 
+    glass = [s for s in doc["sites"] if "contract" in s]
+    assert len(glass) == 4 and all(s["kind"] == "crystal" and s["name"] != "lens" for s in glass)
+    props = glass[0]["contract"]["fields"]
+    assert props["cx"]["signal_mask"] == 31 and props["cx"]["default"] == "host"
+    assert props["lens"]["default"] == 1 and props["lens"]["signal_mask"] & (1 << 9)
+    start = data.index(b"bind cx =", data.index(b"site slow_main_glass"))
+    wide = Path("wide.ush")
+    wide.write_bytes(data[:start] + b"bind cx = 9300" + data[data.index(b"\n", start):])
+    run(CLI, "check", wide)
+    assert props["cx"]["host_clamps_expression"]
+    for old, new in ((b"bind lens =", b"bind bright ="), (b"bind cx =", b"bind cx = bass +")):
+        start = data.index(old, data.index(b"site slow_main_glass"))
+        line = data[:start].count(b"\n") + 1
+        bad = Path("invalid-glass.ush")
+        bad.write_bytes(data[:start] + data[start:].replace(old, new, 1))
+        assert f":{line}:".encode() in run(CLI, "check", bad, reject=True)
     site = next(s for s in doc["sites"] if s["name"] == "drift_speed")
     rows = []
     for key, group in [("param", "params"), ("bind", "bindings")]:

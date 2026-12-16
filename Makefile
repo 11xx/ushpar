@@ -3,7 +3,7 @@ OUT ?= build
 PLAYER_OUT ?= $(if $(filter build,$(OUT)),player/build,$(OUT)/player)
 DESK_OUT ?= $(if $(filter build,$(OUT)),examples/console/build,$(OUT)/console)
 PLAYER_ARGS = ROOT="$(abspath $(OUT))" OUT="$(abspath $(PLAYER_OUT))"
-SDK_LIBS = ushpar ushpar-author ushpar-package ushpar-player-contract
+SDK_LIBS = ushpar ushpar-registry ushpar-author ushpar-package ushpar-player-contract
 PLAYER_LIBS = ushpar-player ushpar-player-tools
 PLAYER_HEADERS = glasswave.h gpu.h gw_program.h gw_snapshot.h gw_source.h profile.h replay.h scene.h tuning.h viscous.h
 DEST = $(DESTDIR)$(PREFIX)
@@ -24,7 +24,7 @@ DESIGNS = $(NAMES:%=designs/%.ush)
 RUNTIME = $(OUT)/expr.o $(OUT)/program.o $(OUT)/thaw.o
 AUTHOR = $(OUT)/bake.o $(OUT)/compiler.o $(OUT)/expr_compile.o $(OUT)/emit.o $(OUT)/edit.o
 OPTIONAL = $(OUT)/evaluation.o $(OUT)/surface.o $(OUT)/gesture.o $(OUT)/quality.o $(OUT)/palette.o
-MODULES = $(RUNTIME) $(AUTHOR) $(OPTIONAL) $(OUT)/package.o
+MODULES = $(OUT)/registry.o $(RUNTIME) $(AUTHOR) $(OPTIONAL) $(OUT)/package.o
 .PHONY: all sdk check check-sdk plans clean
 all: sdk plans cli player gishur
 sdk: $(SDK_LIBS:%=$(OUT)/lib%.a)
@@ -33,6 +33,8 @@ $(OUT):
 $(OUT)/%.o: src/%.c | $(OUT)
 	$(CC) $(FLAGS) -MMD -MP -c $< -o $@
 $(OUT)/libushpar.a: $(RUNTIME) $(OPTIONAL)
+	$(AR) rcs $@ $^
+$(OUT)/libushpar-registry.a: $(OUT)/registry.o
 	$(AR) rcs $@ $^
 $(OUT)/libushpar-author.a: $(AUTHOR)
 	$(AR) rcs $@ $^
@@ -51,7 +53,7 @@ $(OUT)/sources.c: tools/embed.py $(DESIGNS) | $(OUT)
 plans: $(PLANS) $(OUT)/sources.c
 $(OUT)/test-%: tests/%.c $(MODULES)
 	$(CC) $(FLAGS) $^ $(LDLIBS) -o $@
-CHECKS = bake evaluation surface expr compiler edit package gesture quality palette
+CHECKS = registry bake evaluation surface expr compiler edit package gesture quality palette
 check-sdk: $(addprefix $(OUT)/test-,$(CHECKS))
 	set -e; for t in $^; do "$$t"; done
 	$(OUT)/test-expr --emit >$(OUT)/expr-sample.h
@@ -68,7 +70,7 @@ check: check-sdk check-cli check-player check-gishur check-console
 cli: $(OUT)/ushpar $(OUT)/ushpar-compose
 $(OUT)/ushpar-compose: tools/compose.py | $(OUT)
 	install -m755 $< $@
-$(OUT)/ushpar: tools/ushpar.c $(OUT)/schema.o $(AUTHOR) $(RUNTIME) $(OUT)/package.o
+$(OUT)/ushpar: tools/ushpar.c $(OUT)/registry.o $(OUT)/schema.o $(AUTHOR) $(RUNTIME) $(OUT)/package.o
 	$(CC) $(FLAGS) $(shell pkg-config --cflags json-c) $^ $(shell pkg-config --libs json-c) $(LDLIBS) -o $@
 check-cli: cli plans
 	python3 -IB tests/cli.py $(abspath $(OUT)/ushpar)

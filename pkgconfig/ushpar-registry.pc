@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: ushpar-registry
+Description: Versioned native component contracts and checked instances
+Version: 0.1.0
+Requires: ushpar
+Libs: -L${libdir} -lushpar-registry
+Cflags: -I${includedir}

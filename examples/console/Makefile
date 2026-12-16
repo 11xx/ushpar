@@ -9,6 +9,7 @@ FLAGS = -I../../include $(CPPFLAGS) $(CFLAGS) $(WARN)
 LINK = $(LDFLAGS) -Wl,--gc-sections
 SDK = $(abspath $(OUT)/sdk)
 RUNTIME = $(SDK)/libushpar.a
+REGISTRY = $(SDK)/libushpar-registry.a
 AUTHOR = $(SDK)/libushpar-author.a
 DEPS = $(wildcard ../../src/*.[ch] ../../include/ushpar/*.h) ../../Makefile
 CORE = $(OUT)/desk.o $(OUT)/sound.o $(RUNTIME)
@@ -16,15 +17,15 @@ PC = PKG_CONFIG_PATH="$(PREFIX)/lib/pkgconfig:$$PKG_CONFIG_PATH" $(PKG_CONFIG)
 CPU = umber freetype2 harfbuzz
 PAINT = -L$(shell $(PC) --variable=libdir umber) -lumber_cpu $(shell $(PC) --libs $(CPU))
 
-.PHONY: all events check size window check-window
+.PHONY: all events check check-contract size window check-window
 all: events
 $(OUT):
 	mkdir -p $@
-$(RUNTIME) $(AUTHOR) &: $(DEPS) | $(OUT)
+$(RUNTIME) $(REGISTRY) $(AUTHOR) &: $(DEPS) | $(OUT)
 	$(MAKE) -C ../.. OUT=$(SDK) sdk
 $(OUT)/%.o: %.c | $(OUT)
 	$(CC) $(FLAGS) -MMD -MP -c $< -o $@
-$(OUT)/bake: $(OUT)/bake.o $(OUT)/desk.o $(AUTHOR) $(RUNTIME)
+$(OUT)/bake: $(OUT)/bake.o $(OUT)/desk.o $(REGISTRY) $(AUTHOR) $(RUNTIME)
 	$(CC) $(LINK) $^ -lm -o $@
 $(OUT)/sound.c: sound.ush $(OUT)/bake
 	$(OUT)/bake < $< >$@.tmp && mv $@.tmp $@
@@ -54,7 +55,9 @@ size: $(OUT)/events $(OUT)/replay
 	grep NEEDED $(OUT)/dynamic.txt
 	! grep -Ei 'NEEDED.*(vulkan|SDL|studio)' $(OUT)/dynamic.txt
 	nm -S $^ >$(OUT)/symbols.txt
-	! grep -E ' (usp_(compile|emit_c|expr_compile|expr_emit_c|edit_|editor_|package_)|umber_(vulkan|studio)|vk[A-Z]|SDL_)' $(OUT)/symbols.txt
-check: events size
+	! grep -E ' (usp_(compile|emit_c|expr_compile|expr_emit_c|edit_|editor_|package_|registry_|instance_)|umber_(vulkan|studio)|vk[A-Z]|SDL_)' $(OUT)/symbols.txt
+check-contract: $(OUT)/bake sound.ush check-contract.sh
+	bash check-contract.sh $(OUT)/bake sound.ush $(OUT)
+check: events size check-contract
 	$(OUT)/replay $(OUT)/wide.png $(OUT)/changed.png $(OUT)/narrow.png
 -include $(wildcard $(OUT)/*.d)

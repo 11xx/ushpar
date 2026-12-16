@@ -79,6 +79,7 @@ for a subset. DESTDIR stages an installation. The command names are
 | Module | Responsibility |
 | --- | --- |
 | `ushpar` | Evaluate typed programs, retain unchanged results, handle input and motion, choose resolution and extract colors |
+| [`ushpar-registry`](docs/registry.md) | Validate and inspect host-defined components, slots and typed actions |
 | `ushpar-author` | Compile source, edit exact spans and emit C for deployment |
 | `ushpar-package` | Verify containers, publish variants and discover installed designs |
 | `ushpar-player-contract` | Check player sites, properties and signal types without SDL |

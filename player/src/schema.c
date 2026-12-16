@@ -13,6 +13,113 @@ static const usp_signal schema[] = {
     {"press", USP_EXPR_SCALAR},      {"dusk", USP_EXPR_RGB},        {"warm", USP_EXPR_RGB},
     {"cool", USP_EXPR_RGB},          {"glint", USP_EXPR_RGB},       {"elapsed", USP_EXPR_SCALAR},
     {"duration", USP_EXPR_SCALAR}};
+enum { SIGNAL_COUNT = sizeof schema / sizeof schema[0] };
+#define ALL_INPUTS (UINT64_MAX >> (64 - SIGNAL_COUNT))
+#define VIEW_INPUTS UINT64_C(31)
+
+static const usp_field crystal_fields[] = {
+    {.name = "lens",
+     .unit = "gain",
+     .initial = {.scalar = 1},
+     .host_clamps_expression = true,
+     .minimum = -8192,
+     .maximum = 8192,
+     .permitted_signals = ALL_INPUTS},
+    {.name = "rim",
+     .unit = "gain",
+     .initial = {.scalar = 1},
+     .host_clamps_expression = true,
+     .minimum = -8192,
+     .maximum = 8192,
+     .permitted_signals = ALL_INPUTS},
+    {.name = "dispersion",
+     .unit = "gain",
+     .initial = {.scalar = 1},
+     .host_clamps_expression = true,
+     .minimum = -8192,
+     .maximum = 8192,
+     .permitted_signals = ALL_INPUTS},
+    {.name = "tint",
+     .unit = "gain",
+     .initial = {.scalar = 1},
+     .host_clamps_expression = true,
+     .minimum = -8192,
+     .maximum = 8192,
+     .permitted_signals = ALL_INPUTS},
+    {.name = "x",
+     .unit = "design_units",
+     .initial = {.scalar = 0},
+     .host_clamps_expression = true,
+     .minimum = -8192,
+     .maximum = 8192,
+     .permitted_signals = VIEW_INPUTS},
+    {.name = "y",
+     .unit = "design_units",
+     .initial = {.scalar = 0},
+     .host_clamps_expression = true,
+     .minimum = -8192,
+     .maximum = 8192,
+     .permitted_signals = VIEW_INPUTS},
+    {.name = "scale",
+     .unit = "ratio",
+     .initial = {.scalar = 1},
+     .host_clamps_expression = true,
+     .minimum = -8192,
+     .maximum = 8192,
+     .permitted_signals = VIEW_INPUTS},
+    {.name = "mount",
+     .unit = "switch",
+     .initial = {.scalar = 0},
+     .host_clamps_expression = true,
+     .minimum = -8192,
+     .maximum = 8192,
+     .permitted_signals = VIEW_INPUTS},
+    {.name = "cx",
+     .unit = "pixels_or_fraction",
+     .initial = {.scalar = 0},
+     .host_clamps_expression = true,
+     .minimum = -8192,
+     .maximum = 8192,
+     .permitted_signals = VIEW_INPUTS,
+     .presence = USP_HOST_DEFAULT},
+    {.name = "cy",
+     .unit = "pixels_or_fraction",
+     .initial = {.scalar = 0},
+     .host_clamps_expression = true,
+     .minimum = -8192,
+     .maximum = 8192,
+     .permitted_signals = VIEW_INPUTS,
+     .presence = USP_HOST_DEFAULT},
+    {.name = "size",
+     .unit = "pixels_or_fraction",
+     .initial = {.scalar = 0},
+     .host_clamps_expression = true,
+     .minimum = -8192,
+     .maximum = 8192,
+     .permitted_signals = VIEW_INPUTS,
+     .presence = USP_HOST_DEFAULT},
+};
+
+const usp_provider *gw_crystal_provider(void) {
+    static const usp_contract contract = {
+        .kind = "crystal",
+        .version = 1,
+        .role = "lens",
+        .fields = crystal_fields,
+        .field_count = sizeof crystal_fields / sizeof crystal_fields[0],
+        .signal_specs = schema,
+        .signal_count = SIGNAL_COUNT,
+    };
+    static const char *const capabilities[] = {"crystal"};
+    static const usp_provider provider = {
+        .owner = "player",
+        .contract = &contract,
+        .capabilities = capabilities,
+        .capability_count = 1,
+    };
+    return &provider;
+}
+
 static const char *const styles[] = {"glasswave", "sleeve", "groove", "aurora"};
 _Static_assert(sizeof styles / sizeof styles[0] == GW_STYLES, "all styles have stable IDs");
 
@@ -104,7 +211,7 @@ static bool fail(usp_error *error, const char *why, const char *name) {
 static const role *component_at(const usp_program *p, int site) {
     static const role extra[] = {
         {"knob", "knob", "angle brush mount", true},
-        {"crystal", "crystal", "lens rim dispersion tint mount", true},
+        {"crystal", "crystal", "", false},
     };
     const usp_site *s = &p->sites[site];
     const role *r = component(s->name);
@@ -118,6 +225,14 @@ static const role *component_at(const usp_program *p, int site) {
     }
     return NULL;
 }
+bool gw_is_crystal(const gw_program *p, size_t site) {
+    if (!p || site >= p->site_count || site >= USP_SITES) {
+        return false;
+    }
+    const role *r = component_at(p, (int)site);
+    return r && !strcmp(r->name, "crystal");
+}
+
 static bool accepted(const usp_program *p, int site, const char *name, usp_expr_type type, usp_error *err) {
     if (site < 0 || site >= p->site_count) {
         return fail(err, "Invalid site for", name);
@@ -131,6 +246,15 @@ static bool accepted(const usp_program *p, int site, const char *name, usp_expr_
     }
     if (type != USP_EXPR_SCALAR) {
         return fail(err, "Invalid property type for", name);
+    }
+    if (gw_is_crystal(p, (size_t)site)) {
+        const usp_contract *contract = gw_crystal_provider()->contract;
+        for (size_t i = 0; i < contract->field_count; ++i) {
+            if (!strcmp(name, contract->fields[i].name)) {
+                return true;
+            }
+        }
+        return fail(err, "Unknown property", name);
     }
     if (has(r->props, name) || (r->transform && has("x y scale cx cy size", name))) {
         return true;

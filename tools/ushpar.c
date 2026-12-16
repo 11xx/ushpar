@@ -316,6 +316,23 @@ static bool cli_load_source(const char *path, cli_document *doc, usp_error *erro
     return true;
 }
 
+static bool check_player(const usp_program *program, const usp_map *map, usp_error *error) {
+    const usp_provider *provider = gw_crystal_provider();
+    const char *capabilities[] = {"crystal"};
+    usp_registry registry = {0};
+    if (!usp_registry_freeze(&registry, provider, 1, capabilities, 1, error)) {
+        return false;
+    }
+    for (size_t i = 0; i < program->site_count; ++i) {
+        usp_instance resolved;
+        if (gw_is_crystal(program, i) && !usp_registry_bind(&registry, provider->owner, provider->contract->version,
+                                                            program, map, i, &resolved, error)) {
+            return false;
+        }
+    }
+    return gw_validate(program, NULL, error);
+}
+
 static bool cli_load_validated(const char *path, cli_document *doc, usp_error *error) {
     if (!cli_load_source(path, doc, error)) {
         return false;
@@ -340,7 +357,7 @@ static bool cli_load_validated(const char *path, cli_document *doc, usp_error *e
             return false;
         }
     }
-    if (doc->is_player && !gw_validate(doc->program, NULL, error)) {
+    if (doc->is_player && !check_player(doc->program, &doc->map, error)) {
         if (!error->message[0]) {
             set_error_text(error, "player surface validation failed");
         }
@@ -374,7 +391,7 @@ static bool validate_package_cb(const usp_package_view *view, void *raw_ctx) {
         set_error_text(&ctx->error, "package manifest does not match embedded source");
         ok = false;
     }
-    if (ok && is_player && !gw_validate(program, NULL, &ctx->error)) {
+    if (ok && is_player && !check_player(program, NULL, &ctx->error)) {
         if (!ctx->error.message[0]) {
             set_error_text(&ctx->error, "player surface validation failed");
         }
@@ -689,6 +706,45 @@ static struct json_object *json_site_bindings(const cli_document *doc, uint16_t 
     return arr;
 }
 
+static struct json_object *json_crystal(void) {
+    const usp_provider *provider = gw_crystal_provider();
+    const usp_contract *c = provider->contract;
+    struct json_object *object = json_object_new_object();
+    struct json_object *props = json_object_new_object();
+    if (!object || !props || !json_put(object, "owner", json_object_new_string(provider->owner)) ||
+        !json_put(object, "version", json_object_new_uint64(c->version)) ||
+        !json_put(object, "role", json_object_new_string(c->role))) {
+        json_object_put(props);
+        json_object_put(object);
+        return NULL;
+    }
+    if (!json_put(object, "fields", props)) {
+        json_object_put(object);
+        return NULL;
+    }
+    for (size_t i = 0; i < c->field_count; ++i) {
+        const usp_field *field = &c->fields[i];
+        struct json_object *prop = json_object_new_object();
+        if (!prop || !json_put(props, field->name, prop)) {
+            json_object_put(object);
+            return NULL;
+        }
+        if (!json_put(prop, "unit", json_object_new_string(field->unit)) ||
+            !json_put(prop, "type", json_object_new_string(expr_type_name(field->initial.type))) ||
+            !json_put(prop, "minimum", json_number(field->minimum)) ||
+            !json_put(prop, "maximum", json_number(field->maximum)) ||
+            !json_put(prop, "default",
+                      field->presence == USP_HOST_DEFAULT ? json_object_new_string("host")
+                                                          : json_number(field->initial.scalar)) ||
+            !json_put(prop, "host_clamps_expression", json_object_new_boolean(field->host_clamps_expression)) ||
+            !json_put(prop, "signal_mask", json_object_new_uint64(field->permitted_signals))) {
+            json_object_put(object);
+            return NULL;
+        }
+    }
+    return object;
+}
+
 static struct json_object *json_sites(const cli_document *doc) {
     const usp_program *program = doc->program;
     struct json_object *arr = json_object_new_array_ext(program->site_count);
@@ -702,7 +758,8 @@ static struct json_object *json_sites(const cli_document *doc) {
                   json_put(item, "kind", json_object_new_string(site->kind)) &&
                   json_put(item, "span", json_span(doc->map.sites[i])) &&
                   json_put(item, "params", json_site_params(doc, i)) &&
-                  json_put(item, "bindings", json_site_bindings(doc, i));
+                  json_put(item, "bindings", json_site_bindings(doc, i)) &&
+                  (!doc->is_player || !gw_is_crystal(program, i) || json_put(item, "contract", json_crystal()));
         if (!ok) {
             json_object_put(item);
             json_object_put(arr);

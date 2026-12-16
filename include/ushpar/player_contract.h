@@ -1,7 +1,7 @@
 #ifndef USP_PLAYER_CONTRACT_H
 #define USP_PLAYER_CONTRACT_H
 
-#include <ushpar/program.h>
+#include <ushpar/registry.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -9,6 +9,10 @@ extern "C" {
 
 typedef enum gw_style { GW_GLASS, GW_SLEEVE, GW_GROOVE, GW_AURORA, GW_STYLES } gw_style;
 typedef usp_program gw_program;
+
+/* The auxiliary glass lens is distinct from the built-in seek target. */
+const usp_provider *gw_crystal_provider(void);
+bool gw_is_crystal(const gw_program *program, size_t site);
 
 int gw_signal_index(const char *name);
 const char *gw_style_id(gw_style style);
