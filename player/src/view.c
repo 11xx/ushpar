@@ -30,7 +30,7 @@ typedef struct comparison {
 } comparison;
 struct gw_scene {
     gw_view *views;
-    bool released, initialized;
+    bool released, initialized, solo;
     gw_art *art;
     usp_palette palette;
     uint64_t palette_revision, solver_steps;
@@ -47,9 +47,10 @@ struct gw_view {
     gw_scene *scene;
     gw_view *next;
     gw_viewport viewport;
-    bool solo, recording, staged;
+    bool recording, staged;
     uint64_t generation, shown_art;
     gw_frame shown;
+    gw_tick shown_tick;
     gw_layout published;
     gw_input prior;
     gw_platter_sample frozen_pose;
@@ -118,7 +119,7 @@ gw_scene *gw_scene_open(bool synchronous_art) {
         return NULL;
     }
     s->speed = 1;
-    s->rpm = 33.333;
+    s->rpm = 33.333f;
     s->palette = usp_palette_default();
     return s;
 }
@@ -230,7 +231,7 @@ static gw_view *single(SDL_Window *win, gw_style style, bool reduced, bool softw
     gw_scene *s = gw_scene_open(!win);
     gw_view *v = create(s, win, style, reduced, software, host);
     if (v) {
-        v->solo = true;
+        s->solo = true;
     }
     gw_scene_close(s);
     return v;
@@ -252,7 +253,9 @@ bool gw_reduced(const gw_view *v) {
     return v->reduced;
 }
 bool gw_art_waiting(const gw_view *v) {
-    return v && (v->retry || gw_art_pending(v->scene->art) || gw_gpu_redraw(v->gpu));
+    return v && v->viewport.visible &&
+           (v->retry || gw_art_pending(v->scene->art) || gw_gpu_redraw(v->gpu) ||
+            (v->valid && v->shown_art != gw_art_revision(v->scene->art)));
 }
 bool gw_submitted(const gw_view *v) {
     return v && v->valid;
@@ -275,7 +278,7 @@ static void reset_inspection(gw_view *v) {
     gw_viscous_reset(&v->spring);
     memset(v->frozen_bands, 0, sizeof v->frozen_bands);
     v->frozen_pose = (gw_platter_sample){0};
-    if (v->solo) {
+    if (v->scene->solo) {
         reset_motion(v->scene);
     }
 }
@@ -340,7 +343,7 @@ bool gw_adjust(gw_view *v, const char *site, double value) {
     }
     v->parameters[j] = value;
     v->layout.adjustments[i] = (float)value;
-    if (v->solo && v->valid) {
+    if (v->scene->solo && v->valid) {
         v->published.adjustments[i] = (float)value;
     }
     v->edited = true;
@@ -435,7 +438,7 @@ void gw_set_time(gw_view *v, double seconds) {
     if (v && isfinite(seconds)) {
         gw_freeze(v, true);
         v->clock = fmin(1e9, fmax(0, seconds));
-        if (v->solo) {
+        if (v->scene->solo) {
             v->scene->clock = v->clock;
         }
         gw_timeline *t = v->scene->history;
@@ -565,7 +568,10 @@ static bool same_subject(const gw_frame *a, const gw_frame *b) {
 }
 
 static bool same_targets(const gw_frame *a, const gw_frame *b) {
-    if (!same_subject(a, b) || a->revision != b->revision || a->count != b->count) {
+    if (!same_subject(a, b) || a->revision != b->revision || a->count != b->count || a->can_seek != b->can_seek ||
+        (a->can_seek && a->duration != b->duration) || a->can_volume != b->can_volume || a->can_move != b->can_move ||
+        a->can_like != b->can_like || a->no_repeat != b->no_repeat || a->no_shuffle != b->no_shuffle ||
+        a->can_start != b->can_start) {
         return false;
     }
     for (int i = 1; i < a->count; ++i) {
@@ -588,7 +594,7 @@ bool gw_advance(gw_view *v, const gw_frame *f, gw_intent *out) {
     if (!v || !v->valid || v->frozen || v->style != GW_GROOVE) {
         return false;
     }
-    if (!v->solo) {
+    if (!v->scene->solo && !f) {
         f = &v->scene->frame;
     }
     if (!f || !same_targets(f, &v->shown)) {
@@ -600,7 +606,7 @@ bool gw_advance(gw_view *v, const gw_frame *f, gw_intent *out) {
     return out->action != GW_NONE;
 }
 bool gw_event(gw_view *v, const gw_frame *f, const SDL_Event *e, gw_intent *out) {
-    if (!v || !e || !out || (!f && v->solo)) {
+    if (!v || !e || !out || (!f && v->scene->solo)) {
         return false;
     }
     *out = (gw_intent){0};
@@ -611,7 +617,7 @@ bool gw_event(gw_view *v, const gw_frame *f, const SDL_Event *e, gw_intent *out)
         }
         return false;
     }
-    if (!v->solo) {
+    if (!v->scene->solo) {
         if (f && !same_targets(f, &v->shown)) {
             gw_cancel_input(v);
             return false;
@@ -1092,7 +1098,7 @@ static bool locate(const gw_view *v, uint64_t id, float x, float y, gw_target *o
     return false;
 }
 bool gw_pick(const gw_view *v, float x, float y, gw_target *out) {
-    return locate(v, 0, x, y, out);
+    return v && x >= 0 && y >= 0 && x < v->layout.width && y < v->layout.height && locate(v, 0, x, y, out);
 }
 bool gw_resolve(const gw_view *v, uint64_t id, gw_target *out) {
     return id && locate(v, id, 0, 0, out);
@@ -1254,6 +1260,23 @@ bool gw_scene_tick(gw_scene *s, gw_tick tick, const gw_frame *f) {
         (s->initialized && tick.sequence <= s->tick.sequence)) {
         return SDL_SetError("Invalid Glasswave tick");
     }
+    for (int i = 0; i < f->count; ++i) {
+        const gw_track *track = &f->tracks[i];
+        if (!memchr(track->id, 0, sizeof track->id) || !memchr(track->title, 0, sizeof track->title) ||
+            !memchr(track->artist, 0, sizeof track->artist) || !memchr(track->album, 0, sizeof track->album)) {
+            return SDL_SetError("Unterminated Glasswave track text");
+        }
+        if (!s->solo) {
+            if (!track->id[0]) {
+                return SDL_SetError("Missing Glasswave occurrence");
+            }
+            for (int j = 0; j < i; ++j) {
+                if (!strcmp(track->id, f->tracks[j].id)) {
+                    return SDL_SetError("Duplicate Glasswave occurrence");
+                }
+            }
+        }
+    }
     bool live = false, animate = false;
     for (gw_view *v = s->views; v; v = v->next) {
         if (v->staged) {
@@ -1317,7 +1340,7 @@ bool gw_scene_tick(gw_scene *s, gw_tick tick, const gw_frame *f) {
         s->motor.stamp = tick.now_sec;
     }
     /* The scene motor has no pointer target. Each hand drives a private preview. */
-    s->pose = gw_platter_step(&s->motor, &(gw_layout){0}, f, tick.now_sec, false, NULL);
+    s->pose = gw_platter_drive(&s->motor, f, tick.now_sec);
     return true;
 }
 
@@ -1472,6 +1495,10 @@ const gw_frame *gw_shown(const gw_view *v) {
     return gw_submitted(v) ? &v->shown : NULL;
 }
 
+const gw_tick *gw_shown_tick(const gw_view *v) {
+    return gw_submitted(v) ? &v->shown_tick : NULL;
+}
+
 bool gw_transfer_focus(gw_view *from, gw_view *to) {
     if (!from || !to || from == to || from->scene != to->scene || !from->valid || !to->valid || !from->input.keyboard ||
         from->input.focus < 0 || interacting(to)) {
@@ -1503,6 +1530,7 @@ bool gw_finish(gw_view *v, bool submitted) {
     }
     v->published = v->layout;
     v->shown = v->scene->frame;
+    v->shown_tick = v->scene->tick;
     v->shown_art = gw_art_revision(v->scene->art);
     ++v->generation;
     v->valid = true;
@@ -1538,7 +1566,7 @@ bool gw_present(gw_view *v, uint8_t *rgba) {
 }
 
 bool gw_draw(gw_view *v, const gw_frame *f, int w, int h, double now, uint8_t *out) {
-    if (!v || !v->solo || !f || f->count < 0 || f->count > GW_TRACKS || !isfinite(now) || (v->window && out) ||
+    if (!v || !v->scene->solo || !f || f->count < 0 || f->count > GW_TRACKS || !isfinite(now) || (v->window && out) ||
         !gw_place(v, (gw_viewport){.width = w, .height = h, .scale = 1, .visible = true})) {
         return SDL_SetError("Invalid Glasswave frame");
     }

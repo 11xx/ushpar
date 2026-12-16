@@ -170,7 +170,10 @@ bool gw_present(gw_view *view, uint8_t *rgba);
 bool gw_stage(gw_view *view, uint8_t *rgba);
 bool gw_finish(gw_view *view, bool submitted);
 uint64_t gw_presented_generation(const gw_view *view);
+/* Borrow both records together. Copy before the next attempt, input
+ * invalidation or close. A slow projection can show an older sequence. */
 const gw_frame *gw_shown(const gw_view *view);
+const gw_tick *gw_shown_tick(const gw_view *view);
 bool gw_transfer_focus(gw_view *from, gw_view *to);
 void gw_close(gw_view *v);
 const char *gw_driver(const gw_view *v);
@@ -182,6 +185,8 @@ bool gw_art_waiting(const gw_view *v);
 bool gw_submitted(const gw_view *v);
 const gw_layout *gw_controls(const gw_view *v);
 const gw_input *gw_selection(const gw_view *v);
+/* For gw_project views, pass NULL to use the submitted frame for events
+ * and the latest tick for coast validation. */
 bool gw_event(gw_view *v, const gw_frame *f, const SDL_Event *e, gw_intent *out);
 /* A platter may finish a coast between pointer events. Collect the
  * validated seek on the host's update tick with the current frame. */

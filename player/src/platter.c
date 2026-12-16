@@ -163,6 +163,11 @@ static gw_platter_sample finish(gw_platter *p, const gw_frame *f, double now, bo
     };
 }
 
+gw_platter_sample gw_platter_drive(gw_platter *p, const gw_frame *f, double now) {
+    begin(p, f, now, false);
+    return finish(p, f, now, false, (usp_gesture_intent){0}, NULL);
+}
+
 gw_platter_sample gw_platter_step(gw_platter *p, const gw_layout *l, const gw_frame *f, double now, bool reduced,
                                   gw_intent *out) {
     usp_gesture_sample before = begin(p, f, now, reduced);

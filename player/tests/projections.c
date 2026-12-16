@@ -85,6 +85,7 @@ static void draw(gw_view *v, int index, int i, bool record) {
     uint64_t n = gw_presented_generation(v);
     CHECK(gw_present(v, pixels) && gw_submitted(v) && gw_presented_generation(v) == n + 1);
     CHECK(gw_shown(v) && !gw_shown(v)->tracks[0].rgba);
+    CHECK(gw_shown_tick(v) && gw_shown_tick(v)->sequence == (uint64_t)i + 1);
     gw_snapshot snap;
     CHECK(gw_last_snapshot(v, &snap) && snap.art_revision == trace[i].art_revision);
     CHECK(snap.clock == trace[i].clock && snap.atlas[0] == (i < 4 ? 24 : 186));
@@ -102,12 +103,21 @@ static void control(int index) {
     gw_scene *s = gw_scene_open(true);
     gw_view *v = attach(s, index ? b : a, index ? GW_GROOVE : GW_GLASS);
     CHECK(gw_motion_history(v, true));
+    gw_view *solo = gw_open(NULL, index ? GW_GROOVE : GW_GLASS, false, true);
+    gw_viewport p = index ? b : a;
+    CHECK(solo && gw_motion_history(solo, true));
     for (int i = 0; i < TICKS; i++) {
         tick(s, i);
         compare(s, i, !index);
         draw(v, index, i, true);
+        gw_frame f = frames[i];
+        uint8_t color[] = {i < 4 ? 24 : 186, 98, 208, 255};
+        f.tracks[0].rgba = color;
+        CHECK(gw_draw(solo, &f, p.width, p.height, i / 30., pixels));
+        CHECK(!memcmp(pixels, expected[index][i], (size_t)p.width * p.height * 4));
         compare(s, i, false);
     }
+    gw_close(solo);
     gw_close(v);
     gw_scene_close(s);
 }
@@ -188,6 +198,15 @@ static void authority(void) {
     gw_tick t = {.sequence = 1, .now_sec = 5};
     CHECK(gw_motion_history(v, true));
     CHECK(gw_scene_tick(s, t, &f) && gw_present(v, NULL) && gw_present(other, NULL));
+    gw_frame invalid = f;
+    invalid.count = 2;
+    invalid.tracks[1] = invalid.tracks[0];
+    CHECK(!gw_scene_tick(s, (gw_tick){.sequence = 2}, &invalid));
+    invalid.count = 1;
+    invalid.tracks[0].id[0] = 0;
+    CHECK(!gw_scene_tick(s, (gw_tick){.sequence = 2}, &invalid));
+    CHECK(gw_shown_tick(v)->sequence == 1 && gw_shown_tick(other)->sequence == 1);
+    SDL_ClearError();
     SDL_Event tab = {.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDLK_TAB}};
     event(v, tab);
     gw_action action = gw_selection(v)->focus_action;
@@ -209,6 +228,7 @@ static void authority(void) {
             break;
         case 2:
             ++f.epoch;
+            color[0] = 55;
             break;
         case 3:
             strcpy(f.tracks[0].id, "different");
@@ -244,6 +264,13 @@ static void authority(void) {
     }
     SDL_Event up = press(v, false);
     CHECK(event(v, up).action == GW_SEEK && event(v, up).action == GW_NONE);
+    up = press(v, true);
+    f.can_seek = false;
+    ++t.sequence;
+    CHECK(gw_scene_tick(s, t, &f) && event(v, up).action == GW_NONE);
+    ++t.sequence;
+    f.can_seek = true;
+    CHECK(gw_scene_tick(s, t, &f) && gw_present(v, NULL) && gw_present(other, NULL));
     up = press(v, true);
     gw_close(v);
     CHECK(event(other, up).action == GW_NONE && gw_present(other, NULL));
@@ -353,17 +380,62 @@ static void artwork(void) {
     gw_snapshot x, y;
     CHECK(gw_present(v, NULL) && gw_last_snapshot(v, &x));
     uint64_t start = SDL_GetTicks();
-    while (gw_art_waiting(v)) {
+    gw_sample sample;
+    do {
         SDL_Delay(10);
         CHECK(SDL_GetTicks() - start < 10000);
         CHECK(gw_present(other, NULL) && gw_last_snapshot(other, &y) && x.art_revision == y.art_revision &&
               x.atlas == y.atlas);
         ++t.sequence;
-        CHECK(gw_scene_tick(s, t, &f));
-    }
+        CHECK(gw_scene_tick(s, t, &f) && gw_scene_sample(s, &sample));
+    } while (sample.art_revision == x.art_revision);
+    CHECK(gw_art_waiting(v) && gw_art_waiting(other));
     CHECK(!gw_last_snapshot(other, &y) && !gw_capture(other, pixels, b.width, b.height));
     CHECK(gw_present(other, NULL) && gw_last_snapshot(other, &y) && y.art_revision > x.art_revision);
     CHECK(gw_present(v, NULL) && gw_last_snapshot(v, &x) && x.art_revision == y.art_revision);
+    CHECK(!gw_art_waiting(v) && !gw_art_waiting(other));
+    gw_close(v);
+    gw_close(other);
+    gw_scene_close(s);
+}
+
+static void inspect(void) {
+    gw_scene *s = gw_scene_open(true);
+    gw_view *v = attach(s, a, GW_GLASS), *other = attach(s, b, GW_GLASS);
+    CHECK(gw_motion_history(v, true) && gw_motion_history(other, true));
+    gw_uniforms early = {0};
+    gw_snapshot snap;
+    for (int i = 0; i < 4; i++) {
+        tick(s, i);
+        draw(v, 0, i, false);
+        if (i == 1) {
+            CHECK(gw_last_snapshot(v, &snap));
+            early = *snap.uniforms;
+        }
+    }
+    gw_set_time(v, trace[1].clock);
+    CHECK(gw_present(v, pixels) && gw_last_snapshot(v, &snap));
+    CHECK(!memcmp(early.fins, snap.uniforms->fins, sizeof early.fins));
+    CHECK(gw_shown(v)->elapsed == frames[3].elapsed);
+    CHECK(gw_scene_demand(s));
+    for (int i = 4; i < TICKS; i++) {
+        tick(s, i);
+        CHECK(gw_present(other, NULL) && gw_present(v, NULL));
+        CHECK(gw_time(v) == trace[1].clock && gw_time(other) == trace[i].clock);
+        compare(s, i, false);
+    }
+    gw_freeze(v, false);
+    CHECK(gw_motion_history(v, false));
+    draw(v, 0, TICKS - 1, false);
+    compare(s, TICKS - 1, false);
+    gw_layout old = *gw_controls(other);
+    uint64_t generation = gw_presented_generation(other);
+    CHECK(gw_place(other, a) && gw_stage(other, pixels));
+    CHECK(gw_finish(other, false) && !memcmp(&old, gw_controls(other), sizeof old));
+    CHECK(gw_presented_generation(other) == generation && !gw_shown_tick(other));
+    CHECK(gw_stage(other, pixels) && gw_finish(other, true));
+    CHECK(gw_controls(other)->width == a.width && gw_presented_generation(other) == generation + 1);
+    CHECK(!memcmp(pixels, expected[0][TICKS - 1], BYTES));
     gw_close(v);
     gw_close(other);
     gw_scene_close(s);
@@ -381,6 +453,7 @@ int main(void) {
     platter();
     demand();
     artwork();
+    inspect();
     SDL_Quit();
     puts("Projection clocks, pixels, gestures, artwork, demand and idle checks passed");
 }
