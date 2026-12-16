@@ -316,7 +316,7 @@ static bool live(gw_view *v, gw_frame *f, SDL_Window *win, const options *o) {
     double now = o->time;
     double hz = refresh_rate(win);
     Uint64 previous = SDL_GetTicksNS();
-    bool idle = false, fault = false;
+    bool idle = false, fault = false, redraw = true;
     const char *driver = gw_driver(v);
     Uint64 deadline = 0;
     for (;;) {
@@ -335,6 +335,9 @@ static bool live(gw_view *v, gw_frame *f, SDL_Window *win, const options *o) {
             if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 return true;
             }
+            if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST) {
+                redraw = true;
+            }
             if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
                 hz = refresh_rate(win);
             }
@@ -342,12 +345,16 @@ static bool live(gw_view *v, gw_frame *f, SDL_Window *win, const options *o) {
             if (o->source && e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_R && !e.key.repeat &&
                 !(e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))) {
                 gw_reload_design(v, f, o->source);
+                redraw = true;
                 continue;
             }
 #endif
             gw_intent m;
-            if (gw_event(v, f, &e, &m) && !command(v, f, m)) {
-                return true;
+            if (gw_event(v, f, &e, &m)) {
+                redraw = true;
+                if (!command(v, f, m)) {
+                    return true;
+                }
             }
         }
         int w = 0, h = 0;
@@ -358,16 +365,26 @@ static bool live(gw_view *v, gw_frame *f, SDL_Window *win, const options *o) {
         idle = w <= 0 || h <= 0;
         gw_timing(v, hz, !idle);
         if (idle) {
+            redraw = true;
             deadline = 0;
             if (!SDL_WaitEvent(NULL)) {
                 return false;
             }
             continue;
         }
-        if (deadline > start && !gw_reduced(v)) {
+        if (!redraw && gw_reduced(v) && !f->playing && !gw_art_waiting(v) && !gw_animating(v)) {
+            idle = true;
+            deadline = 0;
+            /* Pipeline completion can require a frame without an SDL event. */
+            while (!SDL_WaitEventTimeout(NULL, 250) && !gw_art_waiting(v)) {
+            }
+            continue;
+        }
+        if (deadline > start && !(redraw && gw_reduced(v))) {
             SDL_WaitEventTimeout(NULL, (Sint32)ceil((double)(deadline - start) * 1.e-6));
             continue;
         }
+        redraw = false;
         if (f->playing) {
             gw_demo_pulse(f, now);
         }
@@ -391,9 +408,6 @@ static bool live(gw_view *v, gw_frame *f, SDL_Window *win, const options *o) {
             if (!f->playing) {
                 idle = true;
                 deadline = 0;
-                /* A background pipeline can become ready without posting an SDL event. */
-                while (!SDL_WaitEventTimeout(NULL, 250) && !gw_art_waiting(v)) {
-                }
                 continue;
             }
             rate = fmin(rate, 15);

@@ -495,7 +495,11 @@ static bool pointer_event(interaction ui, const SDL_Event *e, float sx, float sy
     }
     int hover = hit(ui, x, y);
     bool moved = x != in->x || y != in->y;
-    bool changed = in->keyboard || in->hover != hover || (moved && (in->held >= 0 || hover >= 0));
+    /* Only these materials sample the pointer within an unchanged target.
+       All held gestures still receive coordinates, including outside the hit box. */
+    gw_action hot = hover >= 0 ? ui.layout->control[hover].action : GW_NONE;
+    bool local = hot == GW_TOGGLE || hot == GW_PLAY || hot == GW_VOLUME || hot == GW_SEEK;
+    bool changed = in->keyboard || in->hover != hover || (moved && (in->held >= 0 || local));
     if (in->held_action == GW_ADJUST && moved) {
         turn(ui, x, y, out);
     }

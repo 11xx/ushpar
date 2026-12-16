@@ -639,7 +639,36 @@ static void fingers(void) {
     CHECK(t.in.held == -1 && t.in.hover == -1);
 }
 
+static void hover_damage(void) {
+    fixture t;
+    setup(&t);
+    t.frame.can_like = true;
+    SDL_Event motion = {.motion = {.type = SDL_EVENT_MOUSE_MOTION, .which = 12, .x = 12, .y = 7}};
+    CHECK(send_event(&t, motion, GW_NONE) && t.in.hover == STYLE);
+    motion.motion.x = 20;
+    CHECK(!send_event(&t, motion, GW_NONE) && t.in.x == 40);
+    motion.motion.x = 60;
+    CHECK(send_event(&t, motion, GW_NONE) && t.in.hover == LIKE);
+    motion.motion.x = 65;
+    CHECK(!send_event(&t, motion, GW_NONE));
+    motion.motion.x = 100;
+    CHECK(send_event(&t, motion, GW_NONE) && t.in.hover < 0);
+    motion.motion.x = 110;
+    CHECK(!send_event(&t, motion, GW_NONE));
+    const int tracked[] = {TOGGLE, VOLUME, SEEK, FIRST};
+    for (size_t i = 0; i < sizeof tracked / sizeof *tracked; i++) {
+        gw_box r = t.layout.control[tracked[i]].rect;
+        motion.motion.x = (r.x + r.w * .5f) / 2;
+        motion.motion.y = (r.y + r.h * .5f) / 3;
+        CHECK(send_event(&t, motion, GW_NONE) && t.in.hover == tracked[i]);
+        motion.motion.x += 1;
+        CHECK(send_event(&t, motion, GW_NONE));
+        CHECK(!send_event(&t, motion, GW_NONE));
+    }
+}
+
 int main(void) {
+    hover_damage();
     keyboard_knobs();
     drag_knobs();
     wheel_knobs();
