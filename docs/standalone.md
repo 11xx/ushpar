@@ -57,3 +57,10 @@ four-design demo. They compare offscreen frames to the authoring player
 outside the chooser's bounds. CPU channels must match exactly. Vulkan
 permits a one-level difference in at most 0.1% of channels. The GPU check
 requires a working Vulkan driver and rejects a CPU fallback.
+
+The standalone loop uses a private scene per `gw_open` or `gw_open_on`.
+Each `gw_draw` supplies one sample and one presentation attempt. The
+single design supplies its own ambient rate and record speed. An embedded
+host sharing a transport across several placements uses the
+[projection API](player.md#show-one-song-in-several-places) to schedule
+ticks and presentations separately.

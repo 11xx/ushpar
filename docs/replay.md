@@ -114,3 +114,15 @@ The compressed file uses gzip and the native player uniform layout.
 A matching byte order, art tile size and signal schema are required.
 The file limit is 160 MiB, with at most 16,384 pixels along either side and
 33,554,432 pixels in total. Edited designs remain portable as UTF-8 source.
+
+A projection can pin only a successfully submitted frame. Check
+`gw_submitted` and resolve the target in that same view. Pending GPU
+pipelines use the submitted software image. A staged composite needs a
+successful `gw_finish` before capture. A skipped submission, invalidated
+subject or changed atlas blocks capture until the projection submits
+again. This prevents combining old labels and uniforms with new art.
+
+The pointers in `gw_last_snapshot` borrow the view and its shared scene.
+Consume them before another draw attempt, edit, scene tick or close.
+A clean capture, comparison or replay does not advance the shared clock.
+Save a pin before the next tick when the exact sample must persist.
