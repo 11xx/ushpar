@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.ushpar.demo"
+          android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36" />
+    <application android:label="Ushpar Demo" android:theme="@android:style/Theme.Material.NoActionBar"
+                 android:allowBackup="false" android:extractNativeLibs="true">
+        <activity android:name=".PlayerActivity" android:exported="true"
+                  android:configChanges="screenSize|smallestScreenSize|orientation|screenLayout">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
