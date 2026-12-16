@@ -33,15 +33,25 @@ struct FinHit {
 // their combined rim is continuous even as the nearest normal switches sides.
 bool finHit(vec2 p,int i,float pitch,int finCount,vec3 opt,float foot,out FinHit hit){
     float count=float(finCount);
+    float localPitch=pitch;
     float xf=p.x/pitch-.5;
+    if(focusActive()){
+        float pr;
+        float sx0=focusCurveSX(0.),sx1=focusCurveSX(1.);
+        float fCoord=focusScreenXToF(p.x,pr);
+        localPitch=max(.5,pitch*pr);
+        if(p.x<sx0)xf=-.5-(sx0-p.x)/localPitch;
+        else if(p.x>sx1)xf=(count-.5)+(p.x-sx1)/localPitch;
+        else xf=fCoord*count-.5;
+    }
     vec4 a=finPoseAt(i,clamp(int(round(xf)),0,finCount-1),count,opt.x,opt.y);
-    int k=int(round(xf-(p.y-a.x)*a.w/pitch));
+    int k=int(round(xf-(p.y-a.x)*a.w/localPitch));
     vec2 q=vec2(0.);
     float best=-2.,runnerUp=-2.,rim=0.,backlight=0.,dist=-2.,cap=0.,bestArea=1.,bestDetail=1.;
-    float pitchResolve=smoothstep(.65*foot,1.8*foot,pitch);
+    float pitchResolve=smoothstep(.65*foot,1.8*foot,localPitch);
     float effFoot=mix(foot,1.,pitchResolve);
-    float bevel=max(.61*effFoot,.066*pitch);
-    int span=(opt.y>1.25||pitch<2.*foot)?2:1;
+    float bevel=max(.61*effFoot,.066*localPitch);
+    int span=(opt.y>1.25||localPitch<2.*foot)?2:1;
     for(int o=-span;o<=span;o++){
         int j=k+o;
         if(j<0||j>=finCount)continue;
@@ -53,7 +63,7 @@ bool finHit(vec2 p,int i,float pitch,int finCount,vec3 opt,float foot,out FinHit
         float finDetail=pitchResolve*widthResolve;
         float rimFilter=finArea*mix(.35,1.,finDetail);
         f.z=effRx;
-        vec2 n=vec2((xf-float(j))*pitch-(p.y-f.x)*f.w,p.y-f.x)/f.zy;
+        vec2 n=vec2((xf-float(j))*localPitch-(p.y-f.x)*f.w,p.y-f.x)/f.zy;
         // Differentiate the bowed axis for the local shear.
         n.x-=3.35*f.w*sq(n.y);
         f.w+=6.7*f.w*f.z*n.y/f.y;
@@ -146,7 +156,21 @@ vec3 laminate(vec3 behind,vec2 p,int bank,vec3 dye,float pitch,int finCount,vec3
     float effFoot=mix(foot,1.,pitchResolve);
     float aperture=max(.68+.06*max(0.,5.-pitch),.72*effFoot);
     vec3 light=vec3(0.),through=vec3(1.);
-    for(int i=bank;i<3;i++){
+    int ord0=0,ord1=1,ord2=2;
+    float ft=focusT();
+    float fCoord=0.,zNear=1.,zFar=-1.;
+    if(ft>1e-4){
+        float pr;
+        fCoord=focusScreenXToF(p.x,pr);
+        zNear=params[178].x;
+        zFar=params[178].y;
+        float bz0=focusBankZ(0,fCoord),bz1=focusBankZ(1,fCoord),bz2=focusBankZ(2,fCoord);
+        if(bz1>bz0){float tz=bz0;bz0=bz1;bz1=tz;int tb=ord0;ord0=ord1;ord1=tb;}
+        if(bz2>bz1){float tz=bz1;bz1=bz2;bz2=tz;int tb=ord1;ord1=ord2;ord2=tb;}
+        if(bz1>bz0){float tz=bz0;bz0=bz1;bz1=tz;int tb=ord0;ord0=ord1;ord1=tb;}
+    }
+    for(int stepIdx=bank;stepIdx<3;stepIdx++){
+        int i=stepIdx==0?ord0:(stepIdx==1?ord1:ord2);
         FinHit fin;
         if(!finHit(p,i,pitch,finCount,opt,foot,fin)||fin.dist<=-aperture)continue;
         vec4 a=fin.pose;
@@ -173,7 +197,12 @@ vec3 laminate(vec3 behind,vec2 p,int bank,vec3 dye,float pitch,int finCount,vec3
         vec3 ray=refract(T,-rear,index);
         float escape=smoothstep(criticalCos,criticalCos+.073,dot(T,rear));
         float F=mix(sq((index-1.)/(index+1.)),1.,pow5(1.-N.z));
-        light+=through*coverage*finLight(fin,p,i,pitch,dye,R,B,F,escape,opt,foot);
+        vec3 fl=finLight(fin,p,i,pitch,dye,R,B,F,escape,opt,foot);
+        if(ft>1e-4){
+            float zn=clamp((focusBankZ(i,fCoord)-zFar)/max(1.,zNear-zFar),0.,1.);
+            fl*=mix(1.,.62+.46*zn,ft);
+        }
+        light+=through*coverage*fl;
 
         // The unrefracted background and displaced image have disjoint
         // coverage at the silhouette. The polished rim spans both footprints.
@@ -191,7 +220,8 @@ vec3 laminate(vec3 behind,vec2 p,int bank,vec3 dye,float pitch,int finCount,vec3
 
 vec3 finsAtUnclipped(vec2 p,vec3 bg){
     float maxY=envAuthored()?max(rule.y,envWaterlinePx(p.x)+.45*field.w):rule.y;
-    if(p.x<0.||p.x>size.x||p.y<field.y-1.||p.y>maxY)return bg;
+    float minY=focusActive()?min(field.y-1.,.06*size.y):field.y-1.;
+    if(p.x<0.||p.x>size.x||p.y<minY||p.y>maxY)return bg;
     vec3 opt=waveOptics();
     float foot=waveFootprint();
     int finCount=int(round(190.*opt.y));
@@ -212,7 +242,7 @@ vec3 finsAt(vec2 p,vec3 bg){
     float sm=envSurfaceMode();
     if(sm<=1e-4)return finsAtUnclipped(p,bg);
     float surfY=envWaterlinePx(p.x);
-    float airMask=mix(1.,1.-smoothstep(-1.5,1.5,p.y-surfY),sm);
+    float airMask=mix(1.,1.-smoothstep(-2.2,2.2,p.y-surfY),sm);
     if(airMask<=1e-4)return bg;
     return mix(bg,finsAtUnclipped(p,bg),airMask);
 }

@@ -18,6 +18,8 @@ typedef struct signature {
     int width, height, seconds, duration, style, repeat, count;
     bool reduced, playing, shuffle, can_move, can_like, liked, volume, can_seek, connected, no_repeat, no_shuffle,
         can_start, queue_pending;
+    float focus_t, focus_chrome_fade, focus_shelf_fade;
+    int focus_minimal;
     struct {
         char title[256], artist[192], album[192];
     } tracks[GW_TRACKS];
@@ -259,33 +261,70 @@ static void elapsed_label(gw_labels *a, const gw_layout *l, const signature *v) 
     label(a, elapsed_area(l), v->count > 0 ? pos : "–:––", (l->portrait ? 23 : 20) * l->scale, 400, MONO, cream, LEFT);
 }
 
+static uint32_t fade_color(uint32_t col, float alpha) {
+    if (alpha >= 0.999f) {
+        return col;
+    }
+    if (alpha <= 0.0f) {
+        return col & 0x00ffffffu;
+    }
+    uint32_t a = (uint32_t)lroundf((float)((col >> 24) & 255u) * alpha);
+    if (a > 255u) {
+        a = 255u;
+    }
+    return (a << 24) | (col & 0x00ffffffu);
+}
+
 static void words(gw_labels *a, const gw_layout *l, const gw_frame *f, const signature *v) {
     float s = l->scale, w = l->width, left = l->footer.x, right = w - left, foot = l->footer.y;
-    bool phone = l->portrait, center = phone || v->style == GW_AURORA;
+    bool focus = l->focus_t > 0.001f;
+    float shelf_alpha = focus ? l->focus_shelf_fade : 1.0f;
+    float chrome_alpha = focus ? l->focus_chrome_fade : 1.0f;
+    bool phone = l->portrait, center = phone || v->style == GW_AURORA || (focus && l->focus_t >= 0.5f);
+    float title_alpha = 1.0f;
+    if (focus) {
+        if (l->focus_t < 0.5f) {
+            title_alpha = 1.0f - l->focus_t / 0.44f;
+        } else {
+            title_alpha = (l->focus_t - 0.54f) / 0.36f;
+        }
+        if (title_alpha < 0.0f) {
+            title_alpha = 0.0f;
+        }
+        if (title_alpha > 1.0f) {
+            title_alpha = 1.0f;
+        }
+    }
     const gw_track *t = &f->tracks[0];
     bool present = v->count > 0;
     char by[464];
-    snprintf(by, sizeof by, "%s%s%s", t->artist, t->artist[0] && t->album[0] ? "   ·   " : "", t->album);
+    if (focus && l->focus_t >= 0.5f) {
+        snprintf(by, sizeof by, "%s", t->artist[0] ? t->artist : t->album);
+    } else {
+        snprintf(by, sizeof by, "%s%s%s", t->artist, t->artist[0] && t->album[0] ? "   ·   " : "", t->album);
+    }
     const char *title = present ? (t->title[0] ? t->title : "Untitled")
                                 : (!f->connected  ? "Reconnecting"
                                    : f->can_start ? "Ready to play"
                                                   : "Nothing playing");
-    label(a, l->hero, title,
-          (!present                ? 52
-           : center                ? 55
-           : v->style == GW_SLEEVE ? 98
-                                   : 81) *
-              s * l->title_size,
-          400, DISPLAY, cream, center ? CENTER : LEFT);
-    label(a, l->byline,
-          present ? by
-                  : (f->connected ? (f->can_start ? "Press play to start the queue" : "Add a track to begin")
-                                  : "Waiting for the player"),
-          (phone                   ? 25
-           : v->style == GW_SLEEVE ? 28
-                                   : 24) *
-              s * l->byline_size,
-          400, UI, dim, center ? CENTER : LEFT);
+    if (title_alpha > 0.02f) {
+        label(a, l->hero, title,
+              (!present                ? 52
+               : center                ? (focus && !phone ? 64 : 55)
+               : v->style == GW_SLEEVE ? 98
+                                       : 81) *
+                  s * l->title_size,
+              400, DISPLAY, fade_color(cream, title_alpha), center ? CENTER : LEFT);
+        label(a, l->byline,
+              present ? by
+                      : (f->connected ? (f->can_start ? "Press play to start the queue" : "Add a track to begin")
+                                      : "Waiting for the player"),
+              (phone                   ? 25
+               : v->style == GW_SLEEVE ? 28
+                                       : 24) *
+                  s * l->byline_size,
+              400, UI, fade_color(dim, title_alpha), center ? CENTER : LEFT);
+    }
     char end[32];
     timecode(end, sizeof end, v->duration);
     float timeY = l->track.y + 7 * s;
@@ -293,46 +332,56 @@ static void words(gw_labels *a, const gw_layout *l, const gw_frame *f, const sig
     label(a, box(l->track.x + l->track.w - 172 * s, timeY, 172 * s, 40 * s), v->duration ? end : "–:––",
           (phone ? 23 : 20) * s, 400, MONO, cream, RIGHT);
     float heading = (phone ? 72 : 50) * s;
-    label(a, box(left, foot, 220 * s, heading), v->shuffle ? "Queue" : "Up next", (phone ? 25 : 20) * s, 500, UI, cream,
-          LEFT);
-    label(a, box(right - 192 * s, foot, 154 * s, heading), "Open queue", (phone ? 22 : 18) * s, 400, UI, cream, RIGHT);
-    if (!l->visible) {
-        label(a, box(left, foot + heading, l->footer.w, l->footer.h - heading),
-              v->queue_pending ? "Loading the queue"
-              : v->count       ? "End of the queue"
-              : v->can_start   ? "Your queue is ready"
-              : v->connected   ? "The queue is empty"
-                               : "Connecting to the player",
-              22 * s, 400, UI, dim, CENTER);
-    }
-    for (int i = 0; i < l->visible; i++) {
-        gw_box b = l->covers[i], card = l->cards[i];
-        const gw_track *row = &f->tracks[i + 1];
-        if (l->carousel) {
-            label(a, box(card.x + 5 * s, card.y + card.h - 30 * s, card.w - 10 * s, 30 * s), row->title,
-                  (phone ? 19 : 17) * s, 500, UI, cream, CENTER);
-        } else if (phone) {
-            label(a, box(card.x + 6 * s, b.y + b.h + 3 * s, card.w - 12 * s, 34 * s), row->title, 20 * s, 500, UI,
-                  cream, CENTER);
-        } else {
-            float start = b.x + b.w + 15 * s, span = card.x + card.w - start - (f->can_move ? 34 : 12) * s,
-                  mid = b.y + .5f * b.h;
-            label(a, box(start, mid - 29 * s, span, 30 * s), row->title, 19 * s, 500, UI, cream, LEFT);
-            label(a, box(start, mid + 1 * s, span, 28 * s), row->artist, 17 * s, 400, UI, dim, LEFT);
+    if (shelf_alpha > 0.02f) {
+        uint32_t s_cream = fade_color(cream, shelf_alpha);
+        uint32_t s_dim = fade_color(dim, shelf_alpha);
+        label(a, box(left, foot, 220 * s, heading), v->shuffle ? "Queue" : "Up next", (phone ? 25 : 20) * s, 500, UI,
+              s_cream, LEFT);
+        label(a, box(right - 192 * s, foot, 154 * s, heading), "Open queue", (phone ? 22 : 18) * s, 400, UI, s_cream,
+              RIGHT);
+        if (!l->visible) {
+            label(a, box(left, foot + heading, l->footer.w, l->footer.h - heading),
+                  v->queue_pending ? "Loading the queue"
+                  : v->count       ? "End of the queue"
+                  : v->can_start   ? "Your queue is ready"
+                  : v->connected   ? "The queue is empty"
+                                   : "Connecting to the player",
+                  22 * s, 400, UI, s_dim, CENTER);
+        }
+        for (int i = 0; i < l->visible; i++) {
+            gw_box b = l->covers[i], card = l->cards[i];
+            const gw_track *row = &f->tracks[i + 1];
+            if (l->carousel) {
+                label(a, box(card.x + 5 * s, card.y + card.h - 30 * s, card.w - 10 * s, 30 * s), row->title,
+                      (phone ? 19 : 17) * s, 500, UI, s_cream, CENTER);
+            } else if (phone) {
+                label(a, box(card.x + 6 * s, b.y + b.h + 3 * s, card.w - 12 * s, 34 * s), row->title, 20 * s, 500, UI,
+                      s_cream, CENTER);
+            } else {
+                float start = b.x + b.w + 15 * s, span = card.x + card.w - start - (f->can_move ? 34 : 12) * s,
+                      mid = b.y + .5f * b.h;
+                label(a, box(start, mid - 29 * s, span, 30 * s), row->title, 19 * s, 500, UI, s_cream, LEFT);
+                label(a, box(start, mid + 1 * s, span, 28 * s), row->artist, 17 * s, 400, UI, s_dim, LEFT);
+            }
         }
     }
-    for (int i = 0; i < l->n; i++) {
-        const gw_control *c = &l->control[i];
-        gw_box b = c->rect;
-        if (c->action == GW_SWITCH) {
-            label(a, box(b.x + 18 * s, b.y, b.w - 66 * s, b.h), v->design, 21 * s, 500, UI, cream, CENTER);
-        }
-        if (c->action == GW_ADJUST) {
-            gw_box caption = box(b.x - b.w * .4f, b.y + b.h + 1 * s, b.w * 1.8f, 22 * s);
-            label(a, caption, c->name, 14 * s, 600, UI, dim, CENTER);
-        }
-        if (c->action == GW_REPEAT && v->repeat == 2) {
-            label(a, b, "1", 15 * s, 600, UI, accent, CENTER);
+    if (chrome_alpha > 0.02f) {
+        uint32_t c_cream = fade_color(cream, chrome_alpha);
+        uint32_t c_dim = fade_color(dim, chrome_alpha);
+        uint32_t c_accent = fade_color(accent, chrome_alpha);
+        for (int i = 0; i < l->n; i++) {
+            const gw_control *c = &l->control[i];
+            gw_box b = c->rect;
+            if (c->action == GW_SWITCH) {
+                label(a, box(b.x + 18 * s, b.y, b.w - 66 * s, b.h), v->design, 21 * s, 500, UI, c_cream, CENTER);
+            }
+            if (c->action == GW_ADJUST) {
+                gw_box caption = box(b.x - b.w * .4f, b.y + b.h + 1 * s, b.w * 1.8f, 22 * s);
+                label(a, caption, c->name, 14 * s, 600, UI, c_dim, CENTER);
+            }
+            if (c->action == GW_REPEAT && v->repeat == 2) {
+                label(a, b, "1", 15 * s, 600, UI, c_accent, CENTER);
+            }
         }
     }
 }
@@ -340,12 +389,30 @@ static void words(gw_labels *a, const gw_layout *l, const gw_frame *f, const sig
 static void icons(gw_labels *a, const gw_layout *l, const gw_frame *f, const signature *v) {
     float s = l->scale, left = l->footer.x, right = l->width - left, foot = l->footer.y,
           header = (l->portrait ? 72 : 50) * s;
-    line(a, left, foot, right, foot, fmaxf(1, s), 0x806e8394);
-    line(a, left, foot + header - 4 * s, right, foot + header - 4 * s, fmaxf(1, s), 0x606e8394);
+    bool focus = l->focus_t > 0.001f;
+    float shelf_alpha = focus ? l->focus_shelf_fade : 1.0f;
+    float chrome_alpha = focus ? l->focus_chrome_fade : 1.0f;
+    if (shelf_alpha > 0.02f) {
+        line(a, left, foot, right, foot, fmaxf(1, s), fade_color(0x806e8394, shelf_alpha));
+        line(a, left, foot + header - 4 * s, right, foot + header - 4 * s, fmaxf(1, s),
+             fade_color(0x606e8394, shelf_alpha));
+    }
     for (int i = 0; i < l->n; i++) {
         const gw_control *c = &l->control[i];
         gw_box b = c->rect;
-        pen p = {a, b.x + .5f * b.w, b.y + .5f * b.h, s, c->enabled ? cream : muted};
+        float alpha = 1.0f;
+        if (focus) {
+            if (c->action == GW_QUEUE || c->action == GW_PLAY) {
+                alpha = shelf_alpha;
+            } else if (c->action != GW_EXIT && c->action != GW_PREVIOUS && c->action != GW_TOGGLE &&
+                       c->action != GW_FORWARD && c->action != GW_SEEK) {
+                alpha = chrome_alpha;
+            }
+            if (alpha <= 0.02f) {
+                continue;
+            }
+        }
+        pen p = {a, b.x + .5f * b.w, b.y + .5f * b.h, s, fade_color(c->enabled ? cream : muted, alpha)};
         switch (c->action) {
         case GW_SWITCH: {
             p.x = b.x + b.w - 20 * s;
@@ -367,7 +434,7 @@ static void icons(gw_labels *a, const gw_layout *l, const gw_frame *f, const sig
             break;
         case GW_MOTION:
             if (v->reduced) {
-                p.ink = accent;
+                p.ink = fade_color(accent, alpha);
             }
             for (int k = 0; k < 3; k++) {
                 for (int j = -12; j < 12; j++) {
@@ -389,13 +456,13 @@ static void icons(gw_labels *a, const gw_layout *l, const gw_frame *f, const sig
             break;
         case GW_LIKE:
             if (f->liked) {
-                p.ink = accent;
+                p.ink = fade_color(accent, alpha);
             }
             heart(p, f->liked);
             break;
         case GW_SHUFFLE:
             if (f->shuffle) {
-                p.ink = accent;
+                p.ink = fade_color(accent, alpha);
             }
             for (int k = -1; k <= 1; k += 2) {
                 stroke(p, -17, k * 9, -11, k * 9, 2.5f);
@@ -428,7 +495,7 @@ static void icons(gw_labels *a, const gw_layout *l, const gw_frame *f, const sig
             break;
         case GW_REPEAT:
             if (v->repeat) {
-                p.ink = accent;
+                p.ink = fade_color(accent, alpha);
             }
             stroke(p, -9, -11, 9, -11, 2.55f);
             stroke(p, -9, 11, 9, 11, 2.55f);
@@ -549,6 +616,10 @@ bool gw_labels_draw(gw_labels *a, const gw_layout *l, const gw_frame *f, const g
     v.no_shuffle = f->no_shuffle;
     v.can_start = f->can_start;
     v.queue_pending = f->queue_pending;
+    v.focus_t = l->focus_t;
+    v.focus_chrome_fade = l->focus_chrome_fade;
+    v.focus_shelf_fade = l->focus_shelf_fade;
+    v.focus_minimal = l->focus_t > 0.5f ? 1 : 0;
     for (int i = 0; i < f->count; i++) {
         SDL_strlcpy(v.tracks[i].title, f->tracks[i].title, sizeof v.tracks[0].title);
         SDL_strlcpy(v.tracks[i].artist, f->tracks[i].artist, sizeof v.tracks[0].artist);

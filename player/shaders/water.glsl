@@ -30,7 +30,9 @@ vec3 reflectedBank(vec2 p, float width){
     float count=round(190.*opt.y);
     float pitch=size.x/count;
     float rhoP=smoothstep(.65*foot,1.8*foot,pitch);
-    float j=clamp(p.x*190./size.x-.5,0.,188.999);
+    float pr;
+    float uPos=focusActive()?focusScreenXToF(p.x,pr):clamp(p.x/max(1.,size.x),0.,1.);
+    float j=clamp(uPos*190.-.5,0.,188.999);
     int i=int(j);
     vec3 dye=finChroma(colorAt(p.x),opt.z);
     vec3 light=vec3(0.);
@@ -40,7 +42,7 @@ vec3 reflectedBank(vec2 p, float width){
         float radial=abs(p.y-a.x);
         float band=1.-smoothstep(-width,width,radial-a.y);
         float cap=bell((radial-a.y)/width);
-        float cut=(p.x*count/size.x-.5)-a.w*(p.y-a.x)*count/size.x;
+        float cut=(uPos*count-.5)-a.w*(p.y-a.x)*count/size.x;
         float side=.5+.5*rhoP*cos(cut*6.2831853);
         float focus=bell((p.x-lens.x+size.x*.21)*12./size.x);
         float g=.22+.56*sq(sin(16.*p.x/size.x+2.1*float(b)+.16*clockTime))+focus;
@@ -62,7 +64,7 @@ vec3 reflectedFloor(vec2 p,vec3 bg){
         if(depth<-.08||p.y>footerY+f*.22)return bg;
         float footCut=params[7].y>1.?(1.-smoothstep(-.05,.22,(p.y-footerY)/f)):1.;
         float openObs=smoothstep(-.06,.06,depth);
-        float openWat=smoothstep(-1.5,1.5,p.y-surfY);
+        float openWat=smoothstep(-2.2,2.2,p.y-surfY);
         float open=mix(openObs,openWat,surfaceMode)*footCut;
         vec2 orb=playBox.xy+.5*playBox.zw;
         float R=playBox.z*.5;
@@ -74,7 +76,7 @@ vec3 reflectedFloor(vec2 p,vec3 bg){
             float lensProx=bell((p.x-lens.x)/max(8.,1.15*lens.z));
             float orbProx=R>1.?bell((p.x-orb.x)/max(8.,1.25*R)):0.;
             vec3 menCol=envHas(1)?mix(pearl,envLightColor(),.5):pearl;
-            meniscusAdd=menCol*menLine*(.22+.34*lensProx+.26*orbProx);
+            meniscusAdd=menCol*menLine*(mix(.22,.025,focusT())+mix(.34,.44,focusT())*lensProx+.26*orbProx);
         }
         if(open<=1e-4)return bg+meniscusAdd;
         float rise=clamp(depth+.37,.23,2.);
@@ -120,8 +122,10 @@ vec3 reflectedFloor(vec2 p,vec3 bg){
                             surfY+relY*mix(1.,.72,sat(submergeRefract*.5))+grad.y*bendPx*1.25);
             vec3 subFins=finsAtUnclipped(subPt,vec3(0.));
             vec3 beer=exp(-absorb*localDepth);
-            vec3 scatterCol=mix(vec3(.004,.024,.038),vec3(.014,.062,.088),sat(scatter*.5))*scatter;
-            underWater=subFins*1.32*beer+scatterCol*(1.-beer);
+            vec3 scLo=mix(vec3(.004,.024,.038),vec3(.0014,.0065,.011),focusT());
+            vec3 scHi=mix(vec3(.014,.062,.088),vec3(.0035,.015,.024),focusT());
+            vec3 scatterCol=mix(scLo,scHi,sat(scatter*.5))*scatter;
+            underWater=subFins*mix(1.32,1.58,focusT())*beer+scatterCol*(1.-beer);
         }
         vec3 obsidianBase=mix(bg,vec3(.001,.0025,.005),.92);
         vec3 surface=mix(obsidianBase,underWater*(1.-fresnel*.45),surfaceMode);
@@ -141,7 +145,7 @@ vec3 reflectedFloor(vec2 p,vec3 bg){
         if(envHas(1)){
             vec3 envDir=normalize(vec3(reflected.x,-max(.02,reflected.y),max(.15,reflected.z)));
             vec3 envRefl=envSample(envDir,vec2(uv.x,horizonY));
-            float envGainW=mix(.38,.44,surfaceMode)*envReflG*(.35+.65*fresnel)*(1.-.42*vNorm);
+            float envGainW=mix(.38,mix(.44,.28,focusT()),surfaceMode)*envReflG*(.35+.65*fresnel)*(1.-.42*vNorm);
             sheen+=envRefl*envGainW;
         }
         surface+=sheen*refl*(.24+fresnel*.66);
@@ -149,14 +153,15 @@ vec3 reflectedFloor(vec2 p,vec3 bg){
             vec3 L=envLightDir();
             vec3 Lw=normalize(vec3(L.x,max(.08,-L.y*.65+L.z*.35),max(.15,L.z*.75-L.y*.25)));
             float rDotL=max(0.,dot(normalize(reflected),Lw));
-            float gExp=mix(64.,26.,surfaceMode);
-            float gBroad=mix(12.,6.,surfaceMode);
-            float glint=(pow(rDotL,gExp)*1.10+pow(rDotL,gBroad)*.22)*envHighlightGain();
+            float gExp=mix(64.,mix(26.,42.,focusT()),surfaceMode);
+            float gBroad=mix(12.,mix(6.,18.,focusT()),surfaceMode);
+            float glint=(pow(rDotL,gExp)*mix(1.10,.78,focusT())+pow(rDotL,gBroad)*mix(.22,.06,focusT()))*envHighlightGain();
             surface+=envLightColor()*glint*refl*(.25+.75*fresnel);
         }
         // Contact reflection patch following the seek lens orb across obsidian or waterline.
+        float lensBaseY=focusActive()?lens.y:lineY;
         if(lens.z>1.){
-            float lensContactY=max(waterStartY+4.*unitPx,lineY+.90*lens.z);
+            float lensContactY=max(waterStartY+4.*unitPx,lensBaseY+.90*lens.z);
             vec2 lensFloor=(p-vec2(lens.x,lensContactY))/max(1.,lens.z);
             vec2 lq=lensFloor*vec2(1.,3.2)+grad*2.2;
             float lRho=length(lq);
@@ -166,6 +171,11 @@ vec3 reflectedFloor(vec2 p,vec3 bg){
                 vec3 patchCol=envHas(1)?mix(colorAt(lens.x),envSample(normalize(vec3(lq.x*.3,-.45,-.8)),vec2(lens.x/max(1.,size.x),horizonY)),.45):colorAt(lens.x);
                 float patchGlow=(bell(lRho*2.2)*.48+peak((lRho-.78)*18.)*.22)*refl*(1.-smoothstep(1.4,2.2,lRho));
                 surface+=patchCol*patchGlow;
+                if(focusActive()){
+                    float ripRing=sq(sin(lRho*17.-clockTime*2.1))*bell(lRho*.95)*focusT();
+                    float streak=bell(lq.x*3.4)*exp(-max(0.,lq.y)*.85)*focusT();
+                    surface+=mix(pearl,patchCol,.52)*(ripRing*.48+streak*.36)*refl;
+                }
             }
         }
         float cMin=clamp(params[171].x,0.,1.);
@@ -176,12 +186,17 @@ vec3 reflectedFloor(vec2 p,vec3 bg){
         float spread=clamp(1.+curve*.26*level,.06,2.6);
         if(effCaustic>1e-5){
             float x=(p.x+grad.x*55.*unitPx)/size.x;
+            float xFin=x;
+            if(focusActive()){
+                float pr;
+                xFin=focusScreenXToF(x*size.x,pr);
+            }
             float dy=depth+grad.y*.62;
             float beam=0.;
             float spark=0.;
             float spInv=1./max(.25,cSpread);
             if(depth<.65)for(int i=0;i<3;i++){
-                float j=x*190.-.5;
+                float j=xFin*190.-.5;
                 int a=clamp(int(floor(j)),0,188);
                 vec4 fin=mix(finAt(i,a),finAt(i,a+1),sat(j-float(a)));
                 float slope=.23*fin.w+.83*(fin.x+fin.y-lineY)/f;
@@ -189,13 +204,13 @@ vec3 reflectedFloor(vec2 p,vec3 bg){
                 float ca=peak(115.*spInv*ray)+.12*peak(36.*spInv*ray);
                 float mask=sin(41.*x-7.*depth+clockTime+.6*float(i));
                 spark+=ca*(.09+1.8*sq(sq(mask)));
-                float focus=fract(x*finCount-.5+dy*((x-.5)*size.x*.018+fin.w*22.)+grad.y*1.7);
+                float focus=fract(xFin*finCount-.5+dy*((x-.5)*size.x*.018+fin.w*22.)+grad.y*1.7);
                 beam+=mix(.28,peak((focus-.52)*17.*spInv),beamFilter)*sq(sq(mask))*bell((dy-slope*.27)*12.);
             }
             float shaft=pow(max(0.,sin(24.*x+sin(13.*x+clockTime))),4.);
             float band=bell(depth*4.2);
             surface+=hue*(spark*(.09+.95*shaft)*band+.41*beam+.016*band)*spread*effCaustic;
-            vec2 plane=(p-vec2(lens.x,lineY+.94*lens.z))/max(1.,lens.z);
+            vec2 plane=(p-vec2(lens.x,lensBaseY+.94*lens.z))/max(1.,lens.z);
             plane.y*=3.9;
             if(envHas(1))plane.x-=envLightDir().x*.45;
             plane+=grad*3.;
@@ -218,7 +233,7 @@ vec3 reflectedFloor(vec2 p,vec3 bg){
                 float wFocus=.45+.95*sat(.35+curve*.32);
                 float depthAtten=exp(-vNorm*1.25);
                 vec3 cCol=mix(hue,envLightColor(),.52)*(envHas(4)?exp(-absorb*localDepth*.45):vec3(1.));
-                surface+=cCol*fil*wFocus*depthAtten*.42*surfaceMode*effCaustic;
+                surface+=cCol*fil*wFocus*depthAtten*mix(.42,.82,focusT())*surfaceMode*effCaustic;
             }
         }
         vec2 floorPos=(p-vec2(orb.x,contact))/max(R,1.);

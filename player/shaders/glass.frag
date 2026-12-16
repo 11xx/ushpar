@@ -20,14 +20,16 @@ vec3 score(vec2 p,vec3 c){
         float stroke=1.-smoothstep(-.65,.65,abs(dy)-1.4*s);
         return mix(c,mix(vec3(.11,.10,.096),pearl,step(loc.x,state.x)),stroke);
     }
+    float chFade=focusActive()?clamp(params[181].x,0.,1.):1.;
+    if(chFade<=1e-4)return c;
     if(params[66].z==12. && lens.w<.5){
         float dx=p.x-clamp(params[66].x,rule.x,rule.x+rule.z);
-        c+=pearl*params[67].x*(.58*bell(dx/(1.2*unitPx))+.1*bell(dx/(5.*unitPx)));
+        c+=pearl*params[67].x*(.58*bell(dx/(1.2*unitPx))+.1*bell(dx/(5.*unitPx)))*chFade;
     }
     float tick=abs(fract(loc.x*160.+.5)-.5)*rule.z/160.;
     float tall=4.+1.5*cos(loc.x*201.062);
     float mask=(1.-smoothstep(.15,1.05,tick))*(1.-smoothstep(-.4,.6,abs(dy)-tall*s));
-    return c+mix(vec3(.45,.52,.56),vec3(1.,.6,.21),step(loc.x,state.x))*(mask+.08*bell(dy/s));
+    return c+mix(vec3(.45,.52,.56),vec3(1.,.6,.21),step(loc.x,state.x))*(mask+.08*bell(dy/s))*chFade;
 }
 
 void main(){
@@ -44,7 +46,8 @@ void main(){
     if(experience<.5){
         c=lensShade(p,c);
         float x=p.x-lens.x;
-        float ray=step(lens.y-lens.z-4.*unitPx,p.y)*step(p.y,rule.y+rule.w);
+        float rayEnd=focusActive()?mix(rule.y+rule.w,min(params[138].y-10.*unitPx,lens.y+lens.z+26.*unitPx),focusT()):(rule.y+rule.w);
+        float ray=step(lens.y-lens.z-4.*unitPx,p.y)*step(p.y,rayEnd);
         c+=(vec3(3.,1.35,.48)*bell(x/(1.65*unitPx))+.4*copper*peak(x/(6.*unitPx)))*ray;
     }
     if(experience>2.5){
@@ -62,16 +65,23 @@ void main(){
         c*=1.-.84*ends*max(safe,rail);
     }
     if(experience==2.) c=grooveSurface(inCover(p),c);
-    else if (params[17].x>0.) c=sleeve(inCover(p),c,params[4],0);
     else {
-        vec4 b=params[4];
-        vec2 d=(p-b.xy)/b.zw-.5;
-        float r=length(d);
-        if(r<.477){
-            c=mix(vec3(.022,.027,.031),vec3(.08,.096,.118),sq(sin(atan(d.x,d.y+.0001)+.52)));
-            c*=.94+.06*cos(351.*r);
-            if(r<.16)c=copper*.43;
-            if(r<.031)c=vec3(.002);
+        float coverFade=(experience<.5&&focusActive())?(1.-smoothstep(0.,.55,focusT())):1.;
+        if(coverFade>1e-4){
+            vec3 cov=c;
+            if (params[17].x>0.) cov=sleeve(inCover(p),c,params[4],0);
+            else {
+                vec4 b=params[4];
+                vec2 d=(p-b.xy)/b.zw-.5;
+                float r=length(d);
+                if(r<.477){
+                    cov=mix(vec3(.022,.027,.031),vec3(.08,.096,.118),sq(sin(atan(d.x,d.y+.0001)+.52)));
+                    cov*=.94+.06*cos(351.*r);
+                    if(r<.16)cov=copper*.43;
+                    if(r<.031)cov=vec3(.002);
+                }
+            }
+            c=mix(c,cov,coverFade);
         }
     }
     p=gl_FragCoord.xy;
@@ -98,8 +108,14 @@ void main(){
         c=mix(c,pearl,1.-smoothstep(-.7,.7,knob-8.*unitPx));
     }
     int dragged=int(params[9].z);
-    for(int k=0;k<int(params[8].z);k++){
-        if(k+1!=dragged)c=sleeve(p,c,params[10+k],k+1);
+    float shelfFade=(experience<.5&&focusActive())?clamp(params[181].y,0.,1.):1.;
+    if(shelfFade>1e-4){
+        for(int k=0;k<int(params[8].z);k++){
+            if(k+1!=dragged){
+                vec3 sc=sleeve(p,c,params[10+k],k+1);
+                c=mix(c,sc,shelfFade);
+            }
+        }
     }
     if(dragged>0){
         vec4 origin=params[9+dragged];
@@ -128,6 +144,12 @@ void main(){
                 c+=lamp*press*.19*bell(2.8*length(local));
             }
         }
+    }
+    if(experience<.5&&focusActive()){
+        vec2 ha=(p-params[138].xy-.5*params[138].zw)/max(vec2(1.),vec2(.58*params[138].z,.85*params[138].w));
+        vec2 hb=(p-params[139].xy-.5*params[139].zw)/max(vec2(1.),vec2(.58*params[139].z,1.05*params[139].w));
+        float textVeil=max(bell(ha.x*ha.x)*bell(ha.y),bell(hb.x*hb.x)*bell(hb.y));
+        c*=1.-.46*focusT()*textVeil;
     }
     c=sqrt(max(vec3(0.),min(c,vec3(.65))+.35*(1.-exp(-max(c-.65,0.)/.35))));
     vec4 txt=textureLod(letters,uv,0.);

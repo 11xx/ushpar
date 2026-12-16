@@ -2504,7 +2504,8 @@ bool gw_software(int w, int h, const gw_uniforms *u, const uint8_t *overlay, con
 #endif
     bool sleeve = style >= .5f;
 #if !defined(GW_SINGLE_STYLE) || GW_SINGLE_STYLE == GW_GLASS
-    if (!sleeve && gw_finite(u->params[GW_ENV_LIGHT][3], 0.0f) >= 0.5f) {
+    if (!sleeve &&
+        (gw_finite(u->params[GW_ENV_LIGHT][3], 0.0f) >= 0.5f || gw_finite(u->params[GW_FOCUS_STATE][0], 0.0f) > 1e-4f)) {
         return gw_software_optics(w, h, u, overlay, atlas, out);
     }
 #endif

@@ -89,6 +89,127 @@ float causticBandMask(float yNorm,float cMin,float cMax){
     float edge=min(.035,.22*(cMax-cMin));
     return smoothstep(cMin,cMin+edge,yNorm)*(1.-smoothstep(cMax-edge,cMax,yNorm));
 }
+float focusT(){return clamp(params[175].x,0.,1.);}
+bool focusActive(){return params[175].x>1e-4;}
+bool focusAbstract(){return params[175].w>=.5||params[168].w<.5;}
+float focusCurveZ(float f){
+    float zMid=.5*(params[178].x+params[178].y);
+    float zAmp=.5*(params[178].x-params[178].y);
+    return zMid+zAmp*sin(6.2831853*params[177].w*f+params[179].z);
+}
+float focusCurveSX(float f){
+    float ft=focusT();
+    float flatX=f*size.x;
+    if(ft<=1e-4)return flatX;
+    float cx=.5*size.x;
+    float focal=max(1.,params[178].z);
+    float wx=mix(params[177].x,params[177].y,f);
+    float wz=focusCurveZ(f);
+    float k=focal/max(1.,focal-wz);
+    return mix(flatX,cx+k*(wx-cx),ft);
+}
+float focusScreenXToF(float px,out float pitchRatio){
+    if(!focusActive()){
+        pitchRatio=1.;
+        return clamp(px/max(1.,size.x),0.,1.);
+    }
+    float lo=0.,hi=1.;
+    for(int it=0;it<10;it++){
+        float mid=.5*(lo+hi);
+        if(focusCurveSX(mid)<=px)lo=mid;
+        else hi=mid;
+    }
+    float xLo=focusCurveSX(lo),xHi=focusCurveSX(hi);
+    float f=clamp(lo+(hi-lo)*clamp((px-xLo)/max(1e-4,xHi-xLo),0.,1.),0.,1.);
+    float fa=max(0.,f-.002),fb=min(1.,f+.002);
+    float df=max(1e-5,fb-fa);
+    pitchRatio=clamp(((focusCurveSX(fb)-focusCurveSX(fa))/df)/max(1.,size.x),.35,2.);
+    return f;
+}
+float focusBankZ(int bank,float f){
+    float ft=focusT();
+    float zBase=focusCurveZ(f);
+    float twist=26.*sin(6.2831853*params[177].w*f+float(bank)*1.15);
+    return zBase+ft*((1.-float(bank))*22.+twist);
+}
+vec3 focusAbstractSky(vec2 uv){
+    vec3 pDusk=dot(params[129].rgb,vec3(1.))>1e-4?max(vec3(0.),params[129].rgb):vec3(.018,.026,.048);
+    vec3 pWarm=dot(params[130].rgb,vec3(1.))>1e-4?max(vec3(0.),params[130].rgb):vec3(.86,.34,.10);
+    vec3 pCool=dot(params[131].rgb,vec3(1.))>1e-4?max(vec3(0.),params[131].rgb):vec3(.09,.38,.62);
+    vec3 pGlint=dot(params[132].rgb,vec3(1.))>1e-4?max(vec3(0.),params[132].rgb):vec3(.98,.88,.74);
+    float horizonY=clamp(params[168].x,.18,.55);
+    float focalU=clamp(params[176].x,0.,1.);
+    float focalV=clamp(params[176].y,0.,1.);
+    float chromaSat=clamp(params[176].w,0.,1.);
+    float skyT=clamp(uv.y/max(.08,horizonY),0.,1.25);
+    float cloud=.5+.32*sin(uv.x*7.5+clockTime*.18+1.4*sin(uv.y*9.-clockTime*.1))
+                  +.18*cos(uv.x*13.-uv.y*11.+clockTime*.12);
+    float sideGrad=smoothstep(-.45,.45,uv.x-focalU);
+    vec3 midHue=mix(pCool,pWarm,.35+.45*sideGrad);
+    vec3 sky=mix(pDusk*.022,mix(pDusk*.09,midHue*.068,smoothstep(.25,1.,skyT)),smoothstep(.05,.96,skyT));
+    float hMist=bell((uv.y-horizonY)*8.5);
+    sky+=mix(pCool,pWarm,.50)*hMist*(.048+.036*cloud);
+    float aspect=size.x/max(1.,size.y);
+    vec2 fPos=vec2(mix(.5,focalU,.65),horizonY*mix(.38,.72,focalV));
+    vec2 fd=(uv-fPos)*vec2(aspect,1.);
+    float fGlow=bell(length(fd)*2.5)*.085+bell(length(fd)*5.4)*.075;
+    sky+=mix(pGlint,pWarm,.30)*fGlow*(.60+.40*cloud);
+    float luma=dot(sky,vec3(.2126,.7152,.0722));
+    sky=mix(vec3(luma),sky,mix(.06,1.,chromaSat));
+    float cornerVig=1.-.82*smoothstep(.32,1.02,length((uv-vec2(.5,horizonY*.88))*vec2(1.08,1.40)));
+    return max(vec3(0.),sky*max(.04,cornerVig));
+}
+vec3 focusArtworkSky(vec2 uv){
+    vec3 atm=focusAbstractSky(uv);
+    if(focusAbstract()||!envHas(2))return atm;
+    float horizonY=clamp(params[168].x,.18,.55);
+    float focalU=clamp(params[176].x,0.,1.);
+    float aspect=size.x/max(1.,size.y);
+    float artCx=mix(.5,focalU,.22);
+    float artH=max(.28,horizonY*1.24);
+    float artW=clamp(artH/max(.45,aspect)*1.06,.28,.85);
+    float au=(uv.x-artCx)/artW+.5;
+    float av=(uv.y-(horizonY-.72*artH))/artH;
+    vec2 coreUV=clamp(vec2(au,av),vec2(.015),vec2(.985));
+    vec3 artCol=printAt(0,coreUV);
+    float overX=max(0.,abs(au-.5)-.40);
+    vec3 sky=artCol;
+    if(overX>1e-4){
+        vec3 e0=printAt(0,vec2(coreUV.x,clamp(av-.06,.015,.985)));
+        vec3 e1=printAt(0,vec2(coreUV.x,clamp(av+.06,.015,.985)));
+        vec3 edgeCol=(artCol+e0+e1)*(1./3.);
+        float wingBlend=smoothstep(0.,.45,overX);
+        float farAtten=1.-.52*smoothstep(.15,.95,overX);
+        sky=mix(artCol,edgeCol*.62*farAtten+atm*.42,wingBlend);
+    }
+    float tFade=smoothstep(0.,.14,uv.y);
+    float xFade=1.-.86*smoothstep(.36,.98,abs(uv.x-artCx)*2.);
+    sky*=max(.04,tFade*xFade);
+    float hSeam=bell((uv.y-horizonY)*18.);
+    sky+=mix(atm,sky,.55)*hSeam*.10;
+    return max(vec3(0.),sky);
+}
+vec3 focusBackdrop(vec2 p,vec3 baseInk){
+    float ft=focusT();
+    if(ft<=1e-4)return baseInk;
+    vec2 uv=p/max(vec2(1.),size);
+    float horizonY=clamp(params[168].x,.18,.55);
+    float waterlineY=clamp(params[175].z,.28,.68);
+    vec3 skyCol=focusArtworkSky(uv);
+    float belowHor=smoothstep(-.004,.006,uv.y-horizonY);
+    vec3 col=skyCol;
+    if(belowHor>1e-4){
+        float seaT=clamp((uv.y-horizonY)/max(.04,waterlineY-horizonY),0.,1.4);
+        float rip=(.004+.012*seaT)*sin(uv.y*190./max(.12,seaT+.12)-clockTime*2.2+sin(uv.x*24.)*1.8);
+        float ripX=(.002+.008*seaT)*cos(uv.y*140.+uv.x*32.+clockTime*1.6);
+        vec2 refUV=vec2(clamp(uv.x+ripX,.01,.99),clamp(horizonY-(uv.y-horizonY)*.95+rip,.01,horizonY-.004));
+        vec3 refCol=focusArtworkSky(refUV);
+        float shimmer=.58+.42*sq(sin(uv.y*220.+clockTime*2.4+uv.x*11.));
+        vec3 distantSea=mix(vec3(.0012,.0030,.0055),refCol*(.62+.42*shimmer),.82*(1.-.34*clamp(seaT,0.,1.)));
+        col=mix(skyCol,distantSea,belowHor);
+    }
+    return mix(baseInk,col,ft);
+}
 vec3 envSample(vec3 dir,vec2 anchorUV){
     float dLen=length(dir);
     vec3 d=dLen>1e-5?dir/dLen:vec3(0.,0.,-1.);
@@ -97,6 +218,27 @@ vec3 envSample(vec3 dir,vec2 anchorUV){
     vec2 dxy=vec2(d.x*ca-d.y*sa,d.x*sa+d.y*ca);
     float horizonY=clamp(params[168].x,0.,1.);
     float parallax=clamp(params[167].w,0.,1.);
+    if(focusActive()){
+        float ft=focusT();
+        float uBaseF=mix(.5,anchorUV.x,.26+.55*parallax);
+        float vBaseF=mix(horizonY*.58,anchorUV.y,.18*parallax);
+        vec2 fSkyUV=clamp(vec2(uBaseF+dxy.x*.56,vBaseF+dxy.y*.42),vec2(.004),vec2(.996));
+        vec3 fEnv=focusArtworkSky(fSkyUV);
+        if(ft>=.999)return fEnv;
+        float uBase=mix(.5,anchorUV.x,.35+.65*parallax);
+        float vBase=mix(horizonY,anchorUV.y,.30+.55*parallax);
+        vec2 envUV=vec2(uBase+dxy.x*.42,vBase+dxy.y*.42);
+        vec3 legEnv;
+        if(envHas(2)&&params[168].w>.5){
+            vec2 crop0=clamp(params[167].xy,vec2(0.),vec2(1.));
+            float cropScale=clamp(params[167].z,.1,1.);
+            vec2 cuv=clamp(crop0+clamp(envUV,vec2(0.),vec2(1.))*cropScale,vec2(.002),vec2(.998));
+            legEnv=printAt(0,cuv);
+        }else{
+            legEnv=focusAbstractSky(clamp(envUV,vec2(0.),vec2(1.)));
+        }
+        return mix(legEnv,fEnv,ft);
+    }
     float uBase=mix(.5,anchorUV.x,.35+.65*parallax);
     float vBase=mix(horizonY,anchorUV.y,.30+.55*parallax);
     vec2 envUV=vec2(uBase+dxy.x*.42,vBase+dxy.y*.42);
@@ -180,6 +322,8 @@ vec3 lensShade(vec2 p,vec3 bg){
         float hover=params[66].z==12.?params[67].x*bell(length(tilt)*1.32):0.;
         float magGain=min(1.22,params[65].w*(.79+.105*held));
         vec2 lensUV=lens.xy/max(vec2(1.),size);
+        float envMix=mix(.32+.42*parallax,.56,focusT());
+        float envGain=mix(.62,.88,focusT());
         vec3 refracted;
         if(envHas(16)){
             vec2 imgG;vec3 farG;
@@ -187,7 +331,7 @@ vec3 lensShade(vec2 p,vec3 bg){
             lensTraceRay(q,N,etaG,eeRatio,imgG,farG);
             vec2 ptG=lens.xy+radius*mix(q,imgG,magGain);
             vec3 envG=envSample(normalize(vec3(farG.xy,-max(.15,abs(farG.z)))),lensUV);
-            vec3 behindG=mix(ink(ptG),envG*.62,.32+.42*parallax);
+            vec3 behindG=mix(ink(ptG),envG*envGain,envMix);
             vec3 baseG=finsAt(ptG,behindG);
             if(disp>1e-3){
                 float dEta=disp*.065;
@@ -198,8 +342,8 @@ vec3 lensShade(vec2 p,vec3 bg){
                 vec2 ptB=lens.xy+radius*mix(q,imgB,magGain);
                 vec3 envR=envSample(normalize(vec3(farR.xy,-max(.15,abs(farR.z)))),lensUV);
                 vec3 envB=envSample(normalize(vec3(farB.xy,-max(.15,abs(farB.z)))),lensUV);
-                vec3 baseR=finsAt(ptR,mix(ink(ptR),envR*.62,.32+.42*parallax));
-                vec3 baseB=finsAt(ptB,mix(ink(ptB),envB*.62,.32+.42*parallax));
+                vec3 baseR=finsAt(ptR,mix(ink(ptR),envR*envGain,envMix));
+                vec3 baseB=finsAt(ptB,mix(ink(ptB),envB*envGain,envMix));
                 refracted=vec3(baseR.r,baseG.g,baseB.b);
             }else{
                 refracted=baseG;
@@ -221,7 +365,7 @@ vec3 lensShade(vec2 p,vec3 bg){
             vec3 H=normalize(L+V);
             float ndh=max(0.,dot(N,H));
             float hiG=envHighlightGain();
-            float sp=(pow(ndh,72.)*1.25+pow(ndh,16.)*.22)*hiG;
+            float sp=(pow(ndh,mix(72.,112.,focusT()))*mix(1.25,.82,focusT())+pow(ndh,mix(16.,28.,focusT()))*mix(.22,.10,focusT()))*hiG;
             float rimCatch=peak((r-.96)*52.)*smoothstep(-.15,.85,dot(q,L.xy))*hiG*.45;
             specHi=envLightColor()*(sp+rimCatch);
         }
@@ -341,7 +485,9 @@ vec3 environmentAt(vec2 p){
         return steel;
     }
     if(experience<.5){
-        if(envAuthored()){
+        if(focusActive()){
+            c=focusBackdrop(p,c);
+        }else if(envAuthored()){
             float horizonY=clamp(params[168].x,0.,1.);
             vec3 bgDir=normalize(vec3((uv.x-.5)*1.15,(uv.y-horizonY)*1.15,-.9));
             vec3 envBg=envSample(bgDir,uv);

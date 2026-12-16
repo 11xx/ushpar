@@ -39,7 +39,7 @@ $(OUT)/glasswave: $(OUT)/main.o $(CORE)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test-%: tests/%.c $(OUT)/%.o
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
-check: $(OUT)/test-projections $(OUT)/test-occlusion $(OUT)/test-timeline $(OUT)/test-loupe $(OUT)/test-carousel $(OUT)/test-platter $(OUT)/test-edition_cpu $(OUT)/test-replay $(OUT)/test-viscous $(OUT)/test-motion $(OUT)/test-art $(OUT)/test-input $(OUT)/test-software $(OUT)/test-labels $(OUT)/test-layout $(OUT)/test-profile $(OUT)/test-tuning
+check: $(OUT)/test-projections $(OUT)/test-focus $(OUT)/test-occlusion $(OUT)/test-timeline $(OUT)/test-loupe $(OUT)/test-carousel $(OUT)/test-platter $(OUT)/test-edition_cpu $(OUT)/test-replay $(OUT)/test-viscous $(OUT)/test-motion $(OUT)/test-art $(OUT)/test-input $(OUT)/test-software $(OUT)/test-labels $(OUT)/test-layout $(OUT)/test-profile $(OUT)/test-tuning
 	python3 -IB tools/compile.py --check
 	@for t in $^; do $$t || exit 1; done
 clean:
@@ -50,32 +50,39 @@ clean:
 $(OUT)/slots/glass_frag.inc: tests/slots.frag $(wildcard shaders/*.glsl) | $(OUT)
 	mkdir -p $(@D)
 	glslangValidator -Ishaders -V --spirv-val -x $< -o $@
-$(OUT)/test-gpu: tests/gpu.c $(OUT)/gpu.o $(OUT)/software.o $(OUT)/edition_cpu.o $(OUT)/loupe.o $(OUT)/layout.o $(OUT)/profile.o $(OUT)/viscous.o
+$(OUT)/test-gpu: tests/gpu.c $(OUT)/gpu.o $(OUT)/software.o $(OUT)/edition_cpu.o $(OUT)/loupe.o $(OUT)/layout.o $(OUT)/profile.o $(OUT)/viscous.o $(ROOT)/libushpar.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 $(OUT)/test-slots: src/gpu.c tests/slots.c $(OUT)/slots/glass_frag.inc $(SHADER_FILES) src/gpu.h
 	$(CC) -I$(OUT)/slots $(CPPFLAGS) $(CFLAGS) src/gpu.c tests/slots.c $(LDLIBS) -o $@
-check-gpu: $(OUT)/test-retained $(OUT)/test-adaptive $(OUT)/test-replay $(OUT)/test-slots $(OUT)/test-gpu $(OUT)/test-tuning $(OUT)/test-motion
+check-gpu: $(OUT)/test-retained $(OUT)/test-adaptive $(OUT)/test-replay $(OUT)/test-slots $(OUT)/test-gpu $(OUT)/test-tuning $(OUT)/test-motion $(OUT)/test-focus
 	$(OUT)/test-slots
 	$(OUT)/test-gpu
+	$(OUT)/test-focus --gpu
 	$(OUT)/test-tuning --gpu
 	$(OUT)/test-adaptive
 	$(OUT)/test-retained
 	$(OUT)/test-replay --gpu
 	$(OUT)/test-motion --gpu
 
-$(OUT)/test-labels: tests/labels.c $(OUT)/labels.o $(OUT)/layout.o
+$(OUT)/test-labels: tests/labels.c $(OUT)/labels.o $(OUT)/layout.o $(ROOT)/libushpar.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 
-$(OUT)/test-layout: tests/layout.c $(OUT)/layout.o $(OUT)/input.o
+$(OUT)/test-input: tests/input.c $(OUT)/input.o $(OUT)/layout.o $(ROOT)/libushpar.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 
-$(OUT)/test-profile: tests/profile.c $(OUT)/profile.o $(OUT)/layout.o $(OUT)/viscous.o
+$(OUT)/test-layout: tests/layout.c $(OUT)/layout.o $(OUT)/input.o $(ROOT)/libushpar.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
+
+$(OUT)/test-profile: tests/profile.c $(OUT)/profile.o $(OUT)/layout.o $(OUT)/viscous.o $(ROOT)/libushpar.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 
 $(OUT)/projections: scenarios/projections.c scenarios/scene_data.h $(CORE)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(CORE) $(LDLIBS) -o $@
 
 $(OUT)/test-projections: tests/projections.c $(CORE)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
+
+$(OUT)/test-focus: tests/focus.c $(CORE)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 
 $(OUT)/test-timeline: tests/timeline.c $(CORE)
@@ -92,7 +99,7 @@ check-response: $(OUT)/replay
 	$(OUT)/replay < measurements/tide/spectrum.txt | python3 -IB measurements/tide/check.py
 
 
-$(OUT)/test-adaptive: tests/adaptive.c $(OUT)/gpu.o $(OUT)/layout.o $(OUT)/profile.o $(OUT)/viscous.o
+$(OUT)/test-adaptive: tests/adaptive.c $(OUT)/gpu.o $(OUT)/layout.o $(OUT)/profile.o $(OUT)/viscous.o $(ROOT)/libushpar.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 
 $(OUT)/test-software: tests/software.c $(OUT)/software.o $(OUT)/edition_cpu.o $(OUT)/loupe.o
@@ -110,7 +117,7 @@ $(OUT)/test-platter: tests/platter.c $(OUT)/platter.o $(OUT)/layout.o $(ROOT)/li
 $(OUT)/test-carousel: tests/carousel.c $(OUT)/carousel.o $(OUT)/layout.o $(OUT)/input.o $(ROOT)/libushpar.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 
-$(OUT)/test-retained: tests/retained.c $(OUT)/gpu.o $(OUT)/layout.o $(OUT)/profile.o $(OUT)/viscous.o
+$(OUT)/test-retained: tests/retained.c $(OUT)/gpu.o $(OUT)/layout.o $(OUT)/profile.o $(OUT)/viscous.o $(ROOT)/libushpar.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $^ $(LDLIBS) -o $@
 
 $(OUT)/author.o: src/main.c | $(OUT)

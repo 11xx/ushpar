@@ -212,6 +212,8 @@ vec3 volumeRail(vec2 d,float width,float at,vec3 bg){
     return mix(bg,rail,1.-smoothstep(-.75,.75,h-1.52*unitPx));
 }
 vec3 volumeGlass(vec2 p,vec3 bg){
+    float chFade=(experience<.5&&focusActive())?clamp(params[181].x,0.,1.):1.;
+    if(chFade<=1e-4)return bg;
     vec4 b=params[6];
     vec2 d=p-b.xy-vec2(0.,.5*b.w);
     if(b.z<=0.||abs(d.y)>23.*unitPx||abs(d.x-.5*b.z)>.5*b.z+23.*unitPx)return bg;
@@ -249,5 +251,5 @@ vec3 volumeGlass(vec2 p,vec3 bg){
         }
         c=mix(c,body,smoothstep(-.8,.8,(1.-r)*radius));
     }
-    return mix(bg,c,params[68].z>.5?1.:.29);
+    return mix(bg,c,(params[68].z>.5?1.:.29)*chFade);
 }

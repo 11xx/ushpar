@@ -84,6 +84,10 @@ typedef struct gw_layout {
     bool carousel;
     float card_spacing, card_defocus;
     int play_finish;
+    float focus_t, focus_horizon_y, focus_waterline_y, focus_chrome_fade, focus_shelf_fade;
+    float focus_path_a[4], focus_path_b[4], focus_path_c[4];
+    float focus_lens[4];
+    bool focus_abstract;
 } gw_layout;
 typedef struct gw_input {
     int hover, focus, held, target; /* indices in control[], or -1 */
@@ -151,10 +155,20 @@ typedef struct gw_viewport {
     bool visible, suppress_analysis;
 } gw_viewport;
 
+typedef struct gw_focus_hints {
+    float focus_t; /* [0, 1] continuous expansion from Listen (0) to Focus (1) */
+    float focal_u; /* [0, 1] host artwork focal point X */
+    float focal_v; /* [0, 1] host artwork focal point Y */
+    float horizon_y; /* [0, 1] normalized horizon line Y (default ~0.52) */
+    float chroma_sat; /* [0, 1] host artwork mean saturation */
+    bool abstract_fallback; /* true for portrait / monochrome / text-heavy / missing art */
+} gw_focus_hints;
+
 gw_scene *gw_scene_open(bool synchronous_art);
 void gw_scene_close(gw_scene *scene);
 gw_view *gw_project(gw_scene *scene, SDL_Window *win, gw_style style, bool reduced, const gw_host *host);
 bool gw_place(gw_view *view, gw_viewport viewport);
+void gw_set_focus(gw_view *view, const gw_focus_hints *hints);
 /* Set the shared ambient multiplier and physical record speed before a tick.
  * Defaults are 1 and 33.333 RPM. Neither depends on viewport expressions. */
 bool gw_scene_rates(gw_scene *scene, double motion, double rpm);

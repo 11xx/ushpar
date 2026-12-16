@@ -13,7 +13,7 @@ BASE := -std=c11 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Werror
 BASE += -DGW_ART_SIDE_PX=384 -Ishim -I$(GEN) -I$(P)/src -I$(P)/vendor -I$(P)/scenarios -I../include
 NAMES := glasswave sleeve groove aurora
 PLANS := $(addprefix $(OUT)/plans/,$(addsuffix .c,$(NAMES)))
-RUN := $(addprefix ../src/,expr.c program.c evaluation.c thaw.c palette.c quality.c gesture.c)
+RUN := $(addprefix ../src/,expr.c program.c evaluation.c thaw.c palette.c quality.c gesture.c projection.c path.c)
 CORE := demo.c touch_layout.c $(RUN) $(PLANS) $(addprefix $(P)/src/,art.c layout.c profile.c input.c software.c \
         viscous.c loupe.c edition_cpu.c builtins.c schema.c gw_program.c platter.c)
 HEADERS := $(wildcard ../include/ushpar/*.h ../src/*.h *.h shim/SDL3/*.h $(P)/src/*.h $(P)/vendor/*.h $(P)/scenarios/*.h)

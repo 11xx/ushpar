@@ -47,6 +47,7 @@ struct gw_view {
     gw_scene *scene;
     gw_view *next;
     gw_viewport viewport;
+    gw_focus_hints focus;
     bool recording, staged;
     uint64_t generation, shown_art;
     gw_frame shown;
@@ -200,6 +201,14 @@ static gw_view *create(gw_scene *s, SDL_Window *win, gw_style style, bool reduce
         v->user = host->user;
     }
     v->material = GW_DEFAULT_MATERIAL;
+    v->focus = (gw_focus_hints){
+        .focus_t = 0.0f,
+        .focal_u = 0.5f,
+        .focal_v = 0.42f,
+        .horizon_y = 0.52f,
+        .chroma_sat = 0.5f,
+        .abstract_fallback = false,
+    };
     v->optical_scale = 1;
     v->refresh_hz = 60;
     usp_quality_init(&v->quality, NULL);
@@ -768,6 +777,55 @@ void gw_compare_area(gw_view *v, gw_box area) {
     }
 }
 
+static float clamp_focus(float v, float lo, float hi, float fallback) {
+    return isfinite(v) ? fminf(hi, fmaxf(lo, v)) : fallback;
+}
+
+static bool effective_focus(const gw_view *v, gw_focus_hints *out) {
+    if (!v || !out || v->style != GW_GLASS || v->viewport.placement == GW_INSET || v->viewport.placement == GW_DOCK) {
+        return false;
+    }
+    float ft = clamp_focus(v->focus.focus_t, 0.0f, 1.0f, 0.0f);
+    if (v->reduced) {
+        ft = ft >= 0.5f ? 1.0f : 0.0f;
+    }
+    if (ft <= 0.0f) {
+        return false;
+    }
+    *out = v->focus;
+    out->focus_t = ft;
+    return true;
+}
+
+void gw_set_focus(gw_view *view, const gw_focus_hints *hints) {
+    if (!view) {
+        return;
+    }
+    gw_focus_hints next = {
+        .focus_t = 0.0f,
+        .focal_u = 0.5f,
+        .focal_v = 0.42f,
+        .horizon_y = 0.52f,
+        .chroma_sat = 0.5f,
+        .abstract_fallback = false,
+    };
+    if (hints) {
+        next.focus_t = clamp_focus(hints->focus_t, 0.0f, 1.0f, 0.0f);
+        next.focal_u = clamp_focus(hints->focal_u, 0.0f, 1.0f, 0.5f);
+        next.focal_v = clamp_focus(hints->focal_v, 0.0f, 1.0f, 0.42f);
+        next.horizon_y = clamp_focus(hints->horizon_y, 0.15f, 0.80f, 0.52f);
+        next.chroma_sat = clamp_focus(hints->chroma_sat, 0.0f, 1.0f, 0.5f);
+        next.abstract_fallback = hints->abstract_fallback;
+    }
+    if (memcmp(&view->focus, &next, sizeof next) != 0) {
+        view->focus = next;
+        view->edited = true;
+        if (view->split) {
+            view->split->redraw = true;
+        }
+    }
+}
+
 static bool split_frame(const gw_view *v, const gw_program *p, int w, int h) {
     comparison *s = v->split;
     gw_layout l;
@@ -783,8 +841,17 @@ static bool split_frame(const gw_view *v, const gw_program *p, int w, int h) {
     gw_arrange(&l, e);
     gw_carousel c = s->carousel;
     gw_carousel_apply(&c, &l, &s->frame, &input, 0, v->reduced);
+    gw_focus_hints eff_focus;
+    bool has_focus = effective_focus(v, &eff_focus);
+    float prog = s->frame.duration > 0 ? (float)fmax(0., fmin(1., s->frame.elapsed / s->frame.duration)) : 0.0f;
+    if (has_focus) {
+        gw_layout_apply_focus(&l, &s->frame, v->style, &eff_focus, prog);
+    }
     gw_uniforms u;
     gw_uniform_frame(&u, &l, &s->frame, &input, v->style, v->reduced, v->clock, &s->spring, e, NULL);
+    if (has_focus) {
+        gw_apply_focus_uniforms(&u, &l, &s->frame, &eff_focus, prog, false);
+    }
     if (l.carousel) {
         gw_carousel_uniforms(&c, &u);
     }
@@ -1016,10 +1083,11 @@ static bool locate(const gw_view *v, uint64_t id, float x, float y, gw_target *o
     gw_target list[GW_MAX_CONTROLS + 12];
     int n = 0;
     if (v->style == GW_GLASS) {
-        float r = l->radius;
         float lx = v->last.params[GW_LENS][0];
-        if (id || hypotf(x - lx, y - l->line) <= r) {
-            list[n++] = (gw_target){100, GW_CRYSTAL, {lx - r, l->line - r, r * 2, r * 2}, "Seek crystal"};
+        float ly = l->focus_t > 0.0f ? v->last.params[GW_LENS][1] : l->line;
+        float r = l->focus_t > 0.0f ? v->last.params[GW_LENS][2] : l->radius;
+        if (id || hypotf(x - lx, y - ly) <= r) {
+            list[n++] = (gw_target){100, GW_CRYSTAL, {lx - r, ly - r, r * 2, r * 2}, "Seek crystal"};
         }
     }
     for (int j = 0; j < l->n; j++) {
@@ -1051,7 +1119,7 @@ static bool locate(const gw_view *v, uint64_t id, float x, float y, gw_target *o
     }
     if (v->style == GW_GROOVE) {
         list[n++] = (gw_target){101, GW_COVER, l->artwork, "Turntable"};
-    } else {
+    } else if (id == 101 || l->focus_t <= 0.5f) {
         list[n++] = (gw_target){101, GW_COVER, l->artwork, "Current sleeve"};
     }
     if (v->style == GW_AURORA) {
@@ -1365,6 +1433,10 @@ bool gw_place(gw_view *v, gw_viewport p) {
         interrupt_view(v, p.visible);
         usp_quality_note_discontinuity(&v->quality);
     }
+    if (old.placement == GW_FOCUS_VIEW && p.placement != GW_FOCUS_VIEW && v->focus.focus_t != 0.0f) {
+        v->focus.focus_t = 0.0f;
+        v->edited = true;
+    }
     v->viewport = p;
     return true;
 }
@@ -1408,7 +1480,18 @@ static bool render(gw_view *v, uint8_t *out) {
     }
     gw_arrange(&v->layout, e);
     gw_carousel_apply(&v->carousel, &v->layout, f, &v->input, v->frozen ? 0 : dt, v->reduced);
+    gw_focus_hints eff_focus;
+    bool has_focus = effective_focus(v, &eff_focus);
+    float base_prog = f->duration > 0 ? (float)fmax(0., fmin(1., f->elapsed / f->duration)) : 0.0f;
+    if (has_focus) {
+        gw_layout_apply_focus(&v->layout, f, v->style, &eff_focus, base_prog);
+    }
     gw_input_validate(&v->input, &v->layout, f);
+    bool seeking = v->input.held >= 0 && v->input.held < v->layout.n && v->layout.control[v->input.held].action == GW_SEEK;
+    float disp_prog = seeking ? (float)fmax(0., fmin(1., v->input.preview)) : base_prog;
+    if (has_focus && seeking) {
+        gw_focus_lens_update(&v->layout, disp_prog);
+    }
     gw_platter_sample pose = v->frozen ? v->frozen_pose : s->pose;
     if (v->style == GW_GROOVE) {
         double t = interaction_time(v);
@@ -1433,6 +1516,9 @@ static bool render(gw_view *v, uint8_t *out) {
     gw_uniforms u;
     gw_uniform_frame(&u, &v->layout, f, &v->input, v->style, v->reduced, v->clock, &v->spring, e,
                      v->legacy ? &v->material : NULL);
+    if (has_focus) {
+        gw_apply_focus_uniforms(&u, &v->layout, f, &eff_focus, disp_prog, seeking);
+    }
     if (v->style == GW_GROOVE) {
         u.params[120][0] = (float)pose.angle;
         u.params[120][1] = (float)pose.velocity;
@@ -1576,7 +1662,7 @@ bool gw_present(gw_view *v, uint8_t *rgba) {
 
 bool gw_draw(gw_view *v, const gw_frame *f, int w, int h, double now, uint8_t *out) {
     if (!v || !v->scene->solo || !f || f->count < 0 || f->count > GW_TRACKS || !isfinite(now) || (v->window && out) ||
-        !gw_place(v, (gw_viewport){.width = w, .height = h, .scale = 1, .visible = true})) {
+        !gw_place(v, (gw_viewport){.placement = v->viewport.placement, .width = w, .height = h, .scale = 1, .visible = true})) {
         return SDL_SetError("Invalid Glasswave frame");
     }
     const gw_program *p = v->program;

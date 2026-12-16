@@ -2,6 +2,7 @@
 #define GW_SCENE_H
 #include "glasswave.h"
 #include "gpu.h"
+#include <ushpar/path.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,11 +46,29 @@ enum gw_param {
     GW_WATER_CAUSTIC = 171, /* bounded caustic receiver min_y/max_y, spread, gain */
     GW_LENS_OPTICS = 172, /* refraction IOR, RGB dispersion, entry/exit ratio, env reflection gain */
     GW_LENS_TINT = 173, /* transmitted glass tint RGB override, transmission gain */
-    GW_OPTICS_OVERRIDES = 174 /* lens focal offset xy, submerged fin refraction, feature_mask [0..31] */
+    GW_OPTICS_OVERRIDES = 174, /* lens focal offset xy, submerged fin refraction, feature_mask [0..31] */
+    GW_FOCUS_STATE = 175, /* focus_t, horizon_y, waterline_y, abstract_mode */
+    GW_FOCUS_FOCAL = 176, /* focal_u, focal_v, crop_scale, chroma_sat */
+    GW_FOCUS_PATH_A = 177, /* wave-depth path x0, x1, base_y_norm, undulations */
+    GW_FOCUS_PATH_B = 178, /* wave-depth path z_near, z_far, focal_px, depth_y_tilt */
+    GW_FOCUS_PATH_C = 179, /* wave-depth path scale_near, scale_far, phase_rad, crossing_guard */
+    GW_FOCUS_LENS = 180, /* curved-path seek lens x, y, z_depth_norm, radius */
+    GW_FOCUS_CHROME = 181 /* chrome_fade, shelf_fade, control_scale, minimal_mode */
 };
+typedef struct gw_focus_point {
+    float x, y, z, z_norm, scale, slope;
+} gw_focus_point;
 /* All boxes are x,y,w,h in output pixels. Fins are three rows in order, front first.
  * Each contains center y, vertical radius and horizontal radius in physical pixels, and signed dx/dy. */
 void gw_layout_build(gw_layout *l, const gw_frame *f, int w, int h, gw_style style, bool reduced);
+void gw_layout_apply_focus(gw_layout *l, const gw_frame *f, gw_style style, const gw_focus_hints *hints, float progress);
+void gw_focus_lens_update(gw_layout *l, float progress);
+bool gw_focus_path_build(const gw_layout *l, usp_path *path_out, usp_path_camera *cam_out);
+bool gw_focus_sample_u(const gw_layout *l, float u, gw_focus_point *out);
+bool gw_focus_pick_u(const gw_layout *l, float px, float py, bool has_prev, float prev_u, float *out_u,
+                     float *out_dist_px);
+void gw_apply_focus_uniforms(gw_uniforms *u, const gw_layout *l, const gw_frame *f, const gw_focus_hints *hints,
+                             float progress, bool seeking);
 bool gw_software(int w, int h, const gw_uniforms *u, const uint8_t *overlay, const uint8_t *atlas, uint8_t *out);
 
 #ifdef __cplusplus

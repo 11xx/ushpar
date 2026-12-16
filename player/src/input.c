@@ -1,4 +1,5 @@
 #include "input.h"
+#include "scene.h"
 
 #include <math.h>
 #include <string.h>
@@ -86,7 +87,8 @@ static bool available(interaction ui, gw_action action, int slot) {
     case GW_MOTION:
         return true;
     case GW_PLAY:
-        return f->connected && slot > 0 && slot <= ui.layout->visible && occurrence(f, slot);
+        return ui.layout->focus_t <= 0.5f && f->connected && slot > 0 && slot <= ui.layout->visible &&
+               occurrence(f, slot);
     case GW_TOGGLE:
         return f->connected && (occurrence(f, 0) || (!f->count && f->can_start));
     case GW_PREVIOUS:
@@ -167,6 +169,16 @@ int gw_input_pick(const gw_layout *l, gw_slider_positions sliders, float x, floa
         case GW_SEEK: {
             gw_box b = rail(l, c->action);
             bool level = c->action == GW_VOLUME;
+            if (!level && l->focus_t > 0.01f) {
+                float u_hit = 0.0f, dist = 1e9f;
+                float lx = l->focus_lens[0], ly = l->focus_lens[1], lr = fmaxf(l->focus_lens[3], 14.0f * l->scale);
+                float band = fmaxf(44.0f * l->scale, 0.42f * l->wave.h);
+                if (inside(b, x, y) || hypotf(x - lx, y - ly) <= lr ||
+                    (gw_focus_pick_u(l, x, y, false, sliders.progress, &u_hit, &dist) && dist <= band)) {
+                    track = i;
+                }
+                break;
+            }
             float cx = b.x + (level ? sliders.volume : sliders.progress) * b.w;
             float radius = (level ? 11.f : 8.f) * l->scale;
             if (inside(b, x, y) || hypotf(x - cx, y - (b.y + b.h / 2)) <= radius) {
@@ -213,9 +225,20 @@ static int pick(interaction ui, float x, float y) {
     }
     for (int i = 0; i < ui.layout->n; ++i) {
         const gw_control *c = &ui.layout->control[i];
-        if (c->action != GW_ADJUST && inside(c->rect, x, y)) {
-            return i;
+        if (c->action == GW_ADJUST || !inside(c->rect, x, y)) {
+            continue;
         }
+        if (c->action == GW_SEEK && ui.layout->focus_t > 0.01f) {
+            float u_hit = 0.0f, dist = 1e9f;
+            float lx = ui.layout->focus_lens[0], ly = ui.layout->focus_lens[1];
+            float lr = fmaxf(ui.layout->focus_lens[3], 14.0f * ui.layout->scale);
+            float band = fmaxf(44.0f * ui.layout->scale, 0.42f * ui.layout->wave.h);
+            if (!inside(ui.layout->track, x, y) && hypotf(x - lx, y - ly) > lr &&
+                !(gw_focus_pick_u(ui.layout, x, y, false, ui.sliders.progress, &u_hit, &dist) && dist <= band)) {
+                continue;
+            }
+        }
+        return i;
     }
     return -1;
 }
@@ -415,7 +438,15 @@ static void turn(interaction ui, float x, float y, gw_intent *out) {
 static void drag(interaction ui) {
     gw_input *in = ui.input;
     if (slider(in->held_action)) {
+        bool was_drag = in->drag;
         in->drag = true;
+        if (in->held_action == GW_SEEK && ui.layout->focus_t > 0.01f) {
+            float u_pick = 0.0f;
+            if (gw_focus_pick_u(ui.layout, in->x, in->y, was_drag, (float)in->preview, &u_pick, NULL)) {
+                in->preview = fraction((double)u_pick);
+                return;
+            }
+        }
         in->preview = fraction((in->x - in->held_track.x) / in->held_track.w);
         return;
     }
