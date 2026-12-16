@@ -24,6 +24,7 @@ cat > minimal.c <<'C'
 #include <ushpar/surface.h>
 #include <ushpar/collection.h>
 #include <ushpar/palette.h>
+#include <ushpar/path.h>
 #include <string.h>
 void read_design(usp_program *);
 int main(void) {
@@ -37,6 +38,7 @@ cat > registry.c <<'C'
 #include <ushpar/registry.h>
 #include <ushpar/projection.h>
 #include <ushpar/collection.h>
+#include <ushpar/path.h>
 #include <string.h>
 int main(void) {
 #ifdef __cplusplus
@@ -51,6 +53,9 @@ int main(void) {
     usp_projection s;
     usp_rect vp = {0,0,320,480};
     if (!usp_projection_begin(&s, vp, 800)) return 2;
+    usp_path ribbon;
+    usp_vec3 c = {160, 240, 0};
+    if (!usp_path_make_ellipse_ribbon(&ribbon, c, 120, 20, 60, 0.2, 0.25, 0.0)) return 4;
     const usp_provider *lens = gw_crystal_provider();
     const char *caps[] = {"crystal"};
     if (!usp_registry_freeze(&r, lens, 1, caps, 1, NULL)) {

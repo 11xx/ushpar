@@ -25,7 +25,7 @@ PLANS = $(NAMES:%=$(OUT)/%.c)
 DESIGNS = $(NAMES:%=designs/%.ush)
 RUNTIME = $(OUT)/expr.o $(OUT)/program.o $(OUT)/thaw.o
 AUTHOR = $(OUT)/bake.o $(OUT)/compiler.o $(OUT)/expr_compile.o $(OUT)/emit.o $(OUT)/edit.o
-OPTIONAL = $(OUT)/projection.o $(OUT)/evaluation.o $(OUT)/surface.o $(OUT)/collection.o $(OUT)/gesture.o $(OUT)/quality.o $(OUT)/palette.o
+OPTIONAL = $(OUT)/projection.o $(OUT)/evaluation.o $(OUT)/surface.o $(OUT)/collection.o $(OUT)/gesture.o $(OUT)/quality.o $(OUT)/palette.o $(OUT)/path.o
 MODULES = $(OUT)/registry.o $(RUNTIME) $(AUTHOR) $(OPTIONAL) $(OUT)/package.o
 .PHONY: all sdk check check-sdk plans clean
 all: sdk plans cli player gishur
@@ -55,7 +55,7 @@ $(OUT)/sources.c: tools/embed.py $(DESIGNS) | $(OUT)
 plans: $(PLANS) $(OUT)/sources.c
 $(OUT)/test-%: tests/%.c $(MODULES)
 	$(CC) $(FLAGS) $^ $(LDLIBS) -o $@
-CHECKS = projection projection_ids light registry bake evaluation surface collection expr compiler edit package gesture quality palette
+CHECKS = projection projection_ids light registry bake evaluation surface collection path expr compiler edit package gesture quality palette
 check-sdk: $(addprefix $(OUT)/test-,$(CHECKS))
 	set -e; for t in $^; do "$$t"; done
 	$(OUT)/test-expr --emit >$(OUT)/expr-sample.h
