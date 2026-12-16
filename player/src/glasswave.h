@@ -15,7 +15,8 @@ enum { GW_NEXT = 5, GW_TRACKS = 6, GW_BANDS = 32 };
 
 /* Slots are the current occurrence followed by up to five upcoming occurrences.
  * Text is UTF-8. Images are borrowed, tightly packed straight RGBA8, valid until
- * the render call returns. Revision zero and null pixels request a seeded print. */
+ * gw_scene_tick or gw_draw returns. A nonzero revision permits cache reuse
+ * with null pixels. Missing pixels on a cache miss request a seeded print. */
 typedef struct gw_track {
     char id[128], title[256], artist[192], album[192];
     uint64_t seed, image_revision;
@@ -131,6 +132,46 @@ typedef struct gw_host {
     void *user;
 } gw_host;
 gw_view *gw_open_on(SDL_Window *win, gw_style style, bool reduced, const gw_host *host);
+/* One host thread owns the scene and all its projections. Each projection
+ * retains the scene until gw_close. Release the host reference once. */
+typedef struct gw_scene gw_scene;
+typedef struct gw_tick {
+    uint64_t sequence, owner, seek_generation;
+    double now_sec;
+} gw_tick;
+
+typedef enum gw_placement { GW_FULL, GW_INSET, GW_DOCK, GW_FOCUS_VIEW } gw_placement;
+/* The entire target is a rectangular clip in physical pixels. For an
+ * embedded target the host translates input into local coordinates. */
+typedef struct gw_viewport {
+    gw_placement placement;
+    uint64_t route;
+    int width, height;
+    float scale;
+    bool visible, suppress_analysis;
+} gw_viewport;
+
+gw_scene *gw_scene_open(bool synchronous_art);
+void gw_scene_close(gw_scene *scene);
+gw_view *gw_project(gw_scene *scene, SDL_Window *win, gw_style style, bool reduced, const gw_host *host);
+bool gw_place(gw_view *view, gw_viewport viewport);
+/* Set the shared ambient multiplier and physical record speed before a tick.
+ * Defaults are 1 and 33.333 RPM. Neither depends on viewport expressions. */
+bool gw_scene_rates(gw_scene *scene, double motion, double rpm);
+/* Strictly increasing sequence, including equal-time discontinuities.
+ * Rejected ticks leave the current sample intact. */
+bool gw_scene_tick(gw_scene *scene, gw_tick tick, const gw_frame *frame);
+bool gw_scene_demand(const gw_scene *scene);
+/* Render the latest tick. Check gw_submitted after success for a skipped
+ * swapchain. Offscreen output is tightly packed width * height * 4 RGBA8. */
+bool gw_present(gw_view *view, uint8_t *rgba);
+/* Embedded hosts stage into a private target, then acknowledge the outer
+ * submission before the next tick or any further mutation of that view. */
+bool gw_stage(gw_view *view, uint8_t *rgba);
+bool gw_finish(gw_view *view, bool submitted);
+uint64_t gw_presented_generation(const gw_view *view);
+const gw_frame *gw_shown(const gw_view *view);
+bool gw_transfer_focus(gw_view *from, gw_view *to);
 void gw_close(gw_view *v);
 const char *gw_driver(const gw_view *v);
 gw_style gw_current_style(const gw_view *v);

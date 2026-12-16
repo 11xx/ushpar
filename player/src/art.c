@@ -26,6 +26,7 @@ typedef enum gw_art_kind {
 
 typedef struct gw_art_key {
     gw_art_kind kind;
+    uint64_t owner;
     uint64_t seed;
     uint64_t image_revision;
     int family;
@@ -104,7 +105,7 @@ static void gw_copy_id(char dst[128], const char src[128]) {
 }
 
 static bool gw_key_equal(const gw_art_key *a, const gw_art_key *b) {
-    return a->kind == b->kind && a->seed == b->seed && a->image_revision == b->image_revision &&
+    return a->owner == b->owner && a->kind == b->kind && a->seed == b->seed && a->image_revision == b->image_revision &&
            a->family == b->family && memcmp(a->id, b->id, sizeof(a->id)) == 0;
 }
 
@@ -728,6 +729,10 @@ static void gw_build_real_key(const gw_track *t, gw_art_key *key) {
 }
 
 bool gw_art_update(gw_art *art, const gw_frame *frame) {
+    return gw_art_ingest(art, 0, frame);
+}
+
+bool gw_art_ingest(gw_art *art, uint64_t owner, const gw_frame *frame) {
     if (!art || !frame) {
         return false;
     }
@@ -758,6 +763,7 @@ bool gw_art_update(gw_art *art, const gw_frame *frame) {
                            t->height <= GW_ART_MAX_DIM);
         if (t->image_revision != 0 && has_pixels) {
             gw_build_real_key(t, &keys[s]);
+            keys[s].owner = owner;
             int idx = gw_cache_find(art, &keys[s]);
             if (idx >= 0) {
                 slot_entry[s] = idx;
@@ -766,6 +772,7 @@ bool gw_art_update(gw_art *art, const gw_frame *frame) {
             }
         } else if (t->image_revision != 0 && !has_pixels) {
             gw_build_real_key(t, &keys[s]);
+            keys[s].owner = owner;
             int idx = gw_cache_find(art, &keys[s]);
             if (idx >= 0) {
                 slot_entry[s] = idx;

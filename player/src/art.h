@@ -15,6 +15,8 @@ typedef struct gw_art gw_art;
 gw_art *gw_art_open(bool synchronous);
 void gw_art_close(gw_art *art);
 
+bool gw_art_ingest(gw_art *art, uint64_t owner, const gw_frame *frame);
+
 /* Updates the 3x2 opaque RGBA8 atlas (GW_ART_W x GW_ART_H, slot 0 top-left) from frame.
  * Source image pointers are consumed synchronously and never retained after return.
  * Returns true on success. */
