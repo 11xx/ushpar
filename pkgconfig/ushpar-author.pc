@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: ushpar-author
+Description: Scene compiler, editor and compact C emitter
+Version: 0.1.0
+Requires: ushpar
+Libs: -L${libdir} -lushpar-author
+Cflags: -I${includedir}

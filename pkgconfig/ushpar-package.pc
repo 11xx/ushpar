@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: ushpar-package
+Description: Editable design packages and installed catalogs
+Version: 0.1.0
+Requires: ushpar
+Libs: -L${libdir} -lushpar-package
+Cflags: -I${includedir}

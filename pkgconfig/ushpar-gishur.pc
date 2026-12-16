@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: ushpar-gishur
+Description: Gishur placement and clipping for native Ushpar surfaces
+Version: 0.1.0
+Requires: gishur ushpar
+Libs: -L${libdir} -lushpar-gishur
+Cflags: -I${includedir}

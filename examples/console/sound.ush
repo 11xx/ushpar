@@ -1,0 +1,90 @@
+ushpar 1 console sound_desk
+title Sound desk
+version 1
+
+site title label
+  param gutter 20 16 28
+  param inset 20 16 24
+  bind x = gutter
+  bind y = 12
+  bind width = width_px - 2 * gutter - 112
+  bind height = 60
+  bind tint = #8ee8cc
+
+site reset button
+  bind x = width_px - title.gutter - 96
+  bind y = 18
+  bind width = 96
+  bind height = 48
+
+// Narrow windows show one device group at a time.
+site channel option
+  bind x = title.gutter
+  bind y = 84
+  bind width = (width_px - 2 * title.gutter - 8) / 2
+  bind height = 48
+  bind step_x = (width_px - 2 * title.gutter + 8) / 2
+
+site input label
+  bind x = title.gutter
+  bind y = narrow ? 148 : 88
+  bind width = narrow ? width_px - 2 * title.gutter : (width_px - 3 * title.gutter) / 2
+  bind height = 544
+  bind tint = input_muted ? #ffa0a0 : #8ee8cc
+
+site output label
+  bind x = narrow ? title.gutter : (width_px + title.gutter) / 2
+  bind y = narrow ? 148 : 88
+  bind width = narrow ? width_px - 2 * title.gutter : (width_px - 3 * title.gutter) / 2
+  bind height = 544
+  bind tint = output_muted ? #ffa0a0 : #ffc388
+
+// Local group coordinates. Each row repeats in the host's display order.
+site source option
+  param pitch 54 52 56
+  bind x = title.inset
+  bind y = 80
+  bind width = (narrow ? width_px - 2 * title.gutter : (width_px - 3 * title.gutter) / 2) - 2 * title.inset
+  bind height = 48
+  bind step_y = pitch
+  bind tint = #8ee8cc
+
+site sink option
+  bind x = title.inset
+  bind y = 80
+  bind width = (narrow ? width_px - 2 * title.gutter : (width_px - 3 * title.gutter) / 2) - 2 * title.inset
+  bind height = 48
+  bind step_y = source.pitch
+  bind tint = #ffc388
+
+site gain slider
+  bind x = title.inset
+  bind y = 254
+  bind width = (narrow ? width_px - 2 * title.gutter : (width_px - 3 * title.gutter) / 2) - 2 * title.inset
+  bind height = 72
+  bind tint = #8ee8cc
+  bind enabled = !input_muted
+
+site volume slider
+  bind x = title.inset
+  bind y = 254
+  bind width = (narrow ? width_px - 2 * title.gutter : (width_px - 3 * title.gutter) / 2) - 2 * title.inset
+  bind height = 72
+  bind tint = #ffc388
+  bind enabled = !output_muted
+
+site capture switch
+  bind x = title.inset
+  bind y = 360
+  bind width = (narrow ? width_px - 2 * title.gutter : (width_px - 3 * title.gutter) / 2) - 2 * title.inset
+  bind height = 52
+  bind step_y = 54
+  bind tint = #8ee8cc
+
+site playback switch
+  bind x = title.inset
+  bind y = 360
+  bind width = (narrow ? width_px - 2 * title.gutter : (width_px - 3 * title.gutter) / 2) - 2 * title.inset
+  bind height = 52
+  bind step_y = 54
+  bind tint = #ffc388

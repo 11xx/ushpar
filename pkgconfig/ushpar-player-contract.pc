@@ -1,0 +1,10 @@
+prefix=${pcfiledir}/../..
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: ushpar-player-contract
+Description: Player scene validation and signal definitions
+Version: 0.1.0
+Requires: ushpar
+Libs: -L${libdir} -lushpar-player-contract
+Cflags: -I${includedir}
