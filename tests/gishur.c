@@ -259,6 +259,226 @@ static void repeated(const fixture *f) {
     free(memory.data);
 }
 
+static gishur_status measure_virtual(void *data, gishur_id id, const gishur_text_spec *text,
+                                     const gishur_text_constraint *constraint, gishur_paragraph_result *out) {
+    (void)data;
+    (void)constraint;
+    /* Deterministic variable height by item ID (1..3 lines -> 20, 38, 56 logical units). */
+    float lines = (float)(1 + (id.value % 3));
+    float width = 7.0f * (float)text->len;
+    *out = (gishur_paragraph_result){
+        .width = width,
+        .height = 18.0f * lines + 2.0f,
+        .min_content_width = width,
+        .max_content_width = width,
+        .line_count = (uint32_t)lines,
+    };
+    return GISHUR_OK;
+}
+
+static bool virtual_extent(void *data, size_t model_index, double *extent_out) {
+    (void)data;
+    uint64_t id = 1000 + (uint64_t)model_index;
+    double lines = (double)(1 + (id % 3));
+    /* Matches text height + 16px vertical padding (8 top + 8 bottom). */
+    *extent_out = (18.0 * lines + 2.0) + 16.0;
+    return true;
+}
+
+static void staged_and_virtual_collection(fixture *f) {
+    /* 1. usp_gishur_stage fences unpresented layout candidates and cancels capture on scale change. */
+    evaluate(f, true);
+    solve(f, 320);
+    usp_surface *staged = usp_surface_open(ITEMS);
+    CHECK(staged && usp_gishur_stage(staged, f->program, &f->values, f->ctx, f->items, ITEMS, 1.0));
+    CHECK(usp_surface_has_staged(staged) && usp_surface_count(staged) == 0 &&
+          usp_surface_presented_generation(staged) == 0);
+    CHECK(!usp_surface_pick(staged, 68, 20));
+    usp_surface_discard(staged);
+    CHECK(!usp_surface_has_staged(staged) && usp_surface_presented_generation(staged) == 0);
+
+    CHECK(usp_gishur_stage(staged, f->program, &f->values, f->ctx, f->items, ITEMS, 1.0));
+    CHECK(usp_surface_present(staged) && usp_surface_presented_generation(staged) == 1);
+    const usp_node *hit = usp_surface_pick(staged, 80, 20);
+    CHECK(hit && !hit->disabled);
+    CHECK(!usp_surface_pointer(staged, USP_DOWN, 1, 80, 20).effect);
+    CHECK(usp_surface_captured(staged) == hit);
+    /* Scale change (1.0 -> 2.0) cancels capture cleanly on present. */
+    CHECK(usp_gishur_stage(staged, f->program, &f->values, f->ctx, f->items, ITEMS, 2.0));
+    CHECK(usp_surface_present(staged) && usp_surface_presented_generation(staged) == 2);
+    CHECK(!usp_surface_captured(staged) && !usp_surface_pointer(staged, USP_UP, 1, 80, 20).effect);
+    usp_surface_close(staged);
+
+    /* 2. Bounded Gishur + usp_collection over a 10,000-row variable-height model. */
+    enum { MODEL_ROWS = 10000, WIN_CAP = 32 };
+    gishur_limits limits = gishur_limits_default();
+    limits.max_nodes = WIN_CAP + 2;
+    limits.max_evals = 64 * limits.max_nodes;
+    size_t bytes = gishur_required_memory(&limits);
+    gishur_mem_desc mem = {
+        .data = malloc(bytes),
+        .size = bytes,
+        .alignment = _Alignof(max_align_t),
+        .kind = GISHUR_STORAGE_ALLOCATED,
+    };
+    gishur_ctx *vctx = NULL;
+    usp_collection *col = usp_collection_open(WIN_CAP);
+    CHECK(mem.data && col && gishur_init(mem, &limits, &vctx) == GISHUR_OK);
+
+    const double view_h = 260.0;
+    const double overscan = 80.0;
+    const double gap = 4.0;
+    char labels[WIN_CAP][32];
+    usp_gishur_collection_item gitems[WIN_CAP];
+    gishur_decl decls[WIN_CAP + 2];
+
+    const double scrolls[] = {0.0, 42000.0, 240000.0};
+    for (size_t step = 0; step < sizeof scrolls / sizeof *scrolls; ++step) {
+        double scroll = scrolls[step];
+        usp_collection_window_spec wspec = {
+            .total_count = MODEL_ROWS,
+            .scroll_offset = scroll,
+            .viewport_extent = view_h,
+            .overscan_before = overscan,
+            .overscan_after = overscan,
+            .gap = gap,
+        };
+        usp_collection_window win = {0};
+        CHECK(usp_collection_plan_window(col, &wspec, virtual_extent, NULL, &win));
+        CHECK(win.count > 0 && win.count <= WIN_CAP - 1);
+
+        /* Build bounded Gishur scroll tree for ONLY the win.count items in the window! */
+        decls[0] = gishur_decl_default(gishur_id_make(1), gishur_node_idx_invalid());
+        decls[0].axis = GISHUR_AXIS_VERTICAL;
+        decls[0].width = gishur_size_fixed(300.0f);
+        decls[0].height = gishur_size_fixed((float)view_h);
+        decls[0].attach = gishur_attach_idx_make(0);
+        decls[0].gap = (float)gap;
+
+        size_t item_count = 0;
+        for (size_t i = 0; i < win.count; ++i) {
+            size_t midx = win.start + i;
+            uint64_t occ = 1000 + (uint64_t)midx;
+            snprintf(labels[i], sizeof labels[i], "Item %zu", midx);
+            gitems[item_count] = (usp_gishur_collection_item){
+                .id = gishur_id_make(occ),
+                .entry =
+                    {
+                        .control =
+                            {
+                                .site = "rule",
+                                .ordinal = (uint32_t)midx,
+                                .occurrence = occ,
+                                .owner = 7,
+                                .action = 1,
+                                .role = USP_SWITCH,
+                                .label = labels[i],
+                                .length = strlen(labels[i]),
+                            },
+                        .model_index = midx,
+                        .semantic_role = "queue_row",
+                        .contract_version = 1,
+                        .picture_handle = 10 + (occ % 16),
+                        .picture_generation = 1,
+                    },
+            };
+            CHECK(usp_gishur_collection_text(&gitems[item_count], gishur_node_idx_make(0), gishur_rev_make(step + 1), 1,
+                                             &decls[i + 1]));
+            decls[i + 1].padding = gishur_edges_all(8.0f);
+            decls[i + 1].width = gishur_size_grow(0, 0);
+            ++item_count;
+        }
+        /* Retain focused item off-screen via bypass_layout when scrolled away! */
+        if (win.has_pinned_focus) {
+            size_t midx = win.pinned_focus_index;
+            uint64_t occ = win.pinned_focus_occurrence;
+            snprintf(labels[item_count], sizeof labels[item_count], "Item %zu", midx);
+            gitems[item_count] = (usp_gishur_collection_item){
+                .bypass_layout = true,
+                .entry =
+                    {
+                        .control =
+                            {
+                                .site = "rule",
+                                .ordinal = (uint32_t)midx,
+                                .occurrence = occ,
+                                .owner = win.pinned_focus_owner,
+                                .action = 1,
+                                .role = USP_SWITCH,
+                                .label = labels[item_count],
+                                .length = strlen(labels[item_count]),
+                            },
+                        .model_index = midx,
+                        .rect = {0, -500, 300, 40},
+                        .pinned = true,
+                        .semantic_role = "queue_row",
+                        .contract_version = 1,
+                    },
+            };
+            ++item_count;
+        }
+
+        gishur_attach scroll_attach = {
+            .kind = GISHUR_ATTACH_CLIP_SCROLL,
+            .flags = GISHUR_SCROLL_CLIP_X | GISHUR_SCROLL_CLIP_Y,
+            .topology = gishur_topology_empty(),
+            .data.scroll.scroll_y = (float)(scroll - win.start_offset),
+        };
+        gishur_solve_config cfg = {
+            .viewport_width = 300.0f,
+            .viewport_height = (float)view_h,
+            .mode_flags = GISHUR_MODE_CORE,
+            .env_rev = gishur_rev_make(1),
+            .text_host = {.measure = measure_virtual, .user_data = NULL},
+        };
+        CHECK(gishur_solve_decls(vctx, &cfg, decls, (uint32_t)(win.count + 1), &scroll_attach, 1, NULL) == GISHUR_OK);
+        usp_collection_frame_spec fspec = {
+            .viewport = {0, 0, 300.0, view_h},
+            .scale = 1.0,
+            .axis = USP_COLLECTION_VERTICAL,
+            .scroll_offset = scroll,
+        };
+        CHECK(usp_gishur_collection_stage(col, f->program, &f->values, &fspec, NULL, vctx, gitems, item_count));
+        /* Skipped presentation check on step 1: live generation stays 1 until present() runs. */
+        if (step == 1) {
+            CHECK(usp_collection_presented_generation(col) == 1);
+            CHECK(usp_collection_focused(col)->occurrence == 1000);
+        }
+        CHECK(usp_collection_present(col));
+        CHECK(usp_collection_presented_generation(col) == step + 1);
+        CHECK(usp_collection_count(col) == item_count);
+
+        /* Verify measured Gishur variable heights landed in collection nodes accurately! */
+        for (size_t i = 0; i < win.count; ++i) {
+            const usp_collection_item *it = usp_collection_at(col, i);
+            double expected_h;
+            CHECK(virtual_extent(NULL, it->model_index, &expected_h));
+            CHECK(it->rect.height == expected_h);
+        }
+        if (step == 0) {
+            /* Focus first row (model_index=0, occ=1000) before scrolling to 42,000px! */
+            CHECK(usp_collection_focus_subject(col, "rule", 7, 1000));
+        } else {
+            /* Pinned off-screen focus survived across Gishur window recycling! */
+            const usp_collection_item *foc = usp_collection_focused(col);
+            CHECK(foc && foc->occurrence == 1000 && foc->pinned && !foc->visible);
+        }
+    }
+
+    usp_collection_stats st = usp_collection_stats_snapshot(col);
+    CHECK(st.max_retained <= WIN_CAP && st.slot_recycles > 0);
+    /* bypass_layout without pinned=true must be rejected cleanly. */
+    usp_gishur_collection_item bad_bypass = gitems[0];
+    bad_bypass.bypass_layout = true;
+    bad_bypass.entry.pinned = false;
+    usp_collection_frame_spec fspec = {.viewport = {0, 0, 300.0, view_h}, .scale = 1.0};
+    CHECK(!usp_gishur_collection_stage(col, f->program, &f->values, &fspec, NULL, vctx, &bad_bypass, 1));
+    CHECK(usp_collection_presented_generation(col) == 3);
+
+    usp_collection_close(col);
+    free(mem.data);
+}
+
 int main(void) {
     gishur_limits limits = gishur_limits_default();
     limits.max_nodes = NODES;
@@ -299,6 +519,7 @@ int main(void) {
     routes(&f);
     failures(&f);
     repeated(&f);
+    staged_and_virtual_collection(&f);
     usp_surface_close(f.surface);
     free(f.program);
     free(memory.data);

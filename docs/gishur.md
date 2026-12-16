@@ -68,6 +68,20 @@ revision when changing shared font metrics.
 4. For scroll changes use `gishur_reposition_scrolls` and publish again.
    This path reuses text measurements and evaluated values. A change to
    `enabled` or `tint` alone needs only evaluation and publication.
+5. For presentation-fenced surfaces use `usp_gishur_stage` with an explicit
+   display scale, paint from the staged nodes and call `usp_surface_present`
+   only after presentation succeeds (or `usp_surface_discard` if skipped).
+
+## Virtualized collections
+
+Large models should declare only the bounded visible and overscan window in
+Gishur. Plan the slice with `usp_collection_plan_window`, build fit-sized text
+declarations for those items with `usp_gishur_collection_text`, solve Gishur,
+and stage the result into a [collection](collections.md) with
+`usp_gishur_collection_stage`. Off-screen pinned subjects omitted from the
+Gishur tree may set `bypass_layout = true` when `entry.pinned` is true; their
+clip is forced empty so they remain unpickable while keeping focus ownership.
+Call `usp_collection_present` only after presentation succeeds.
 
 ## Bounds and failure
 

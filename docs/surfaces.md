@@ -153,11 +153,28 @@ Clip dimensions may range from zero through 1000000.
 
 Publication is atomic. A failed add, stack operation, capacity check or
 unbalanced commit leaves the old frame, focus and press intact. Start a
-fresh candidate with `usp_surface_begin`. If authority changes before a
+fresh candidate with `usp_surface_begin`. Call `usp_surface_set_scale` inside a
+candidate to record the display scale factor; a scale change between frames
+cancels any active pointer capture and invalidates the viewport while
+preserving compatible keyboard focus. If authority changes before a
 replacement can be published, call `usp_surface_cancel` immediately and
 reject unauthorized commands in the host. Each frame has a bounded index
 of site and occurrence pairs. Hash collisions require exact key checks.
-Present only the visible window of a large list.
+Present only the visible window of a large list, or use a
+[virtualized collection](collections.md) for bounded paging, slot recycling and
+explicit focus handoff.
+
+For presentation-fenced rendering, finish a candidate with `usp_surface_stage`
+instead of `usp_surface_commit`. Staging validates the candidate and previews
+visual focus/pressed state in `usp_surface_staged_count` and
+`usp_surface_staged_at` without replacing the presented live frame, focus,
+capture or `usp_surface_presented_generation`. Call `usp_surface_present` only
+after presentation succeeds to promote the candidate and advance
+`usp_surface_presented_generation`, or call `usp_surface_discard` if
+presentation is skipped or fails. Legacy callers using `usp_surface_commit`
+advance `usp_surface_presented_generation` when `usp_surface_presented`
+acknowledges presentation. Every returned `usp_command` carries the
+authorizing `presented_generation`.
 
 ## Present and route events
 
@@ -184,9 +201,11 @@ Use `USP_CANCEL` for a single contact or `usp_surface_cancel` for focus loss.
 Expose each visible node's label, role, bounds, selected or range state,
 focus, disabled state and token to a native accessibility adapter. The
 surface provides data and actions. Platform announcements and registration
-belong to the host. `usp_surface_tab` cycles through enabled visible controls.
-Invoke the focused node's token for keyboard input or a specific node's
-token for a semantic action. Tokens are local to one live surface. Stale
+belong to the host. `usp_surface_tab` cycles through enabled visible controls,
+`usp_surface_focus` moves focus to a specific eligible `(site, occurrence)`,
+`usp_surface_blur` clears focus and `usp_surface_captured` inspects any active
+capture. Invoke the focused node's token for keyboard input or a specific
+node's token for a semantic action. Tokens are local to one live surface. Stale
 tokens return `USP_NO_EFFECT`. Obtain fresh node pointers after mutations.
 
 | Kind | Request | Result |

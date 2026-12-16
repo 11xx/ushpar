@@ -72,11 +72,13 @@ typedef enum usp_effect {
 } usp_effect;
 
 /* Action and owner are host-defined. A switch or option carries selected,
-   a slider carries value, and other effects have no payload. */
+   a slider carries value, and other effects have no payload.
+   presented_generation identifies the presented frame that authorized the command. */
 typedef struct usp_command {
     usp_effect effect;
     uint32_t action;
     uint64_t occurrence, owner;
+    uint64_t presented_generation;
     union {
         bool selected;
         int value;
@@ -102,11 +104,16 @@ typedef enum usp_pointer_phase {
 usp_surface *usp_surface_open(size_t capacity);
 void usp_surface_close(usp_surface *surface);
 
-/* Begin discards any unfinished frame. A failed add, push or pop rejects the
-   entire frame at commit. Push clips to a parent-local box, moves the origin
-   to its top left and scales child units uniformly. */
+/* Begin discards any unfinished or staged frame. A failed add, push, pop or
+   set_scale rejects the entire frame at stage/commit. Push clips to a
+   parent-local box, moves the origin to its top left and scales child units
+   uniformly. */
 bool usp_surface_begin(usp_surface *surface, const usp_program *program, const usp_values *values, double width,
                        double height);
+/* Display scale factor for the candidate frame (default 1.0). A scale change
+   between presented frames cancels any active pointer capture and marks the
+   viewport dirty. */
+bool usp_surface_set_scale(usp_surface *surface, double scale);
 bool usp_surface_push(usp_surface *surface, usp_rect box, double scale);
 bool usp_surface_pop(usp_surface *surface);
 bool usp_surface_add(usp_surface *surface, usp_control control);
@@ -116,10 +123,24 @@ bool usp_surface_add(usp_surface *surface, usp_control control);
 bool usp_surface_place(usp_surface *surface, usp_control control, usp_rect rect, usp_rect clip);
 /* Adds a label and pushes its box as the child coordinate space. */
 bool usp_surface_group(usp_surface *surface, usp_control label);
+/* Commit immediately replaces the live frame; presented_generation advances
+   when usp_surface_presented acknowledges presentation. */
 bool usp_surface_commit(usp_surface *surface);
+
+/* Stage freezes the candidate without replacing the presented live frame,
+   focus, capture or presented_generation. Paint from staged_* and call
+   usp_surface_present only after presentation succeeds, or usp_surface_discard
+   if presentation is skipped or fails. */
+bool usp_surface_stage(usp_surface *surface);
+void usp_surface_discard(usp_surface *surface);
+bool usp_surface_present(usp_surface *surface);
+bool usp_surface_has_staged(const usp_surface *surface);
+size_t usp_surface_staged_count(const usp_surface *surface);
+const usp_node *usp_surface_staged_at(const usp_surface *surface, size_t index);
 
 /* Paint nodes in insertion order, bounded by clip. Pick returns the top
    control including disabled controls. Labels pass through. */
+uint64_t usp_surface_presented_generation(const usp_surface *surface);
 size_t usp_surface_count(const usp_surface *surface);
 const usp_node *usp_surface_at(const usp_surface *surface, size_t index);
 const usp_node *usp_surface_pick(const usp_surface *surface, double x, double y);
@@ -129,6 +150,9 @@ void usp_surface_presented(usp_surface *surface);
 /* Tokens belong to one surface. Use the focused node's token for keys, or
    the requested node's token for an accessibility action. */
 const usp_node *usp_surface_focused(const usp_surface *surface);
+const usp_node *usp_surface_captured(const usp_surface *surface);
+const usp_node *usp_surface_focus(usp_surface *surface, const char *site, uint64_t occurrence);
+void usp_surface_blur(usp_surface *surface);
 const usp_node *usp_surface_tab(usp_surface *surface, bool backward);
 usp_command usp_surface_invoke(usp_surface *surface, uint64_t token, usp_request request);
 usp_command usp_surface_pointer(usp_surface *surface, usp_pointer_phase phase, uint64_t pointer, double x, double y);

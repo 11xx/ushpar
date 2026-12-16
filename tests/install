@@ -22,6 +22,7 @@ cat > minimal.c <<'C'
 #include <ushpar/evaluation.h>
 #include <ushpar/quality.h>
 #include <ushpar/surface.h>
+#include <ushpar/collection.h>
 #include <ushpar/palette.h>
 #include <string.h>
 void read_design(usp_program *);
@@ -35,12 +36,17 @@ cat > registry.c <<'C'
 #include <ushpar/player_contract.h>
 #include <ushpar/registry.h>
 #include <ushpar/projection.h>
+#include <ushpar/collection.h>
 #include <string.h>
 int main(void) {
 #ifdef __cplusplus
     usp_registry r = {};
+    usp_collection_frame_spec fspec = {};
+    usp_collection_entry item = {};
 #else
     usp_registry r = {0};
+    usp_collection_frame_spec fspec = {0};
+    usp_collection_entry item = {0};
 #endif
     usp_projection s;
     usp_rect vp = {0,0,320,480};
@@ -51,7 +57,24 @@ int main(void) {
         return 1;
     }
     const usp_provider *registered = usp_registry_find(&r, "player", "crystal", 1);
-    return registered != lens || strcmp(registered->contract->role, "lens");
+    usp_collection *col = usp_collection_open(8);
+    if (!col) return 3;
+    fspec.viewport = vp;
+    fspec.scale = 1.0;
+    item.control.site = "row";
+    item.control.occurrence = 1;
+    item.control.owner = 1;
+    item.control.action = 1;
+    item.control.role = USP_BUTTON;
+    item.control.label = "Item";
+    item.control.length = 4;
+    item.rect = vp;
+    item.semantic_role = registered ? registered->contract->role : NULL;
+    bool col_ok = usp_collection_begin(col, NULL, NULL, &fspec) && usp_collection_add(col, &item) &&
+                  usp_collection_stage(col) && usp_collection_present(col) &&
+                  usp_collection_presented_generation(col) == 1;
+    usp_collection_close(col);
+    return !col_ok || registered != lens || strcmp(registered->contract->role, "lens");
 }
 C
 cat > inspector.c <<'C'
@@ -86,6 +109,8 @@ cat > host.c <<'C'
 int main(void) {
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
     if (usp_gishur_publish(NULL, NULL, NULL, NULL, NULL, 0)) return 5;
+    if (usp_gishur_stage(NULL, NULL, NULL, NULL, NULL, 0, 1.0)) return 6;
+    if (usp_gishur_collection_stage(NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0)) return 7;
     size_t n;
     const char *s = gw_builtin_source(GW_AURORA, &n);
     if (!s || !n || !gw_builtin(GW_AURORA)) return 2;

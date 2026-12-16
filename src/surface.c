@@ -21,6 +21,7 @@ typedef struct frame {
     uint16_t *index;
     size_t count;
     usp_rect viewport;
+    double scale;
 } frame;
 
 struct usp_surface {
@@ -31,6 +32,9 @@ struct usp_surface {
     const usp_program *program;
     const usp_values *values;
     uint64_t serial;
+    uint64_t presented_generation;
+    bool staged;
+    bool pending_present;
     size_t focus, capture;
     uint64_t pointer;
     double down_x, down_y;
@@ -107,20 +111,38 @@ static void invalidate(usp_surface *s, usp_rect r) {
 }
 
 usp_rect usp_surface_dirty(const usp_surface *s) {
-    return s->dirty;
+    return s ? s->dirty : (usp_rect){0};
+}
+
+uint64_t usp_surface_presented_generation(const usp_surface *s) {
+    return s ? s->presented_generation : 0;
 }
 
 void usp_surface_presented(usp_surface *s) {
+    if (!s) {
+        return;
+    }
     s->dirty = (usp_rect){0};
+    if (s->pending_present && s->presented_generation < UINT64_MAX) {
+        ++s->presented_generation;
+        s->pending_present = false;
+    }
 }
 
 static bool reject(usp_surface *s) {
-    s->program = NULL;
-    s->values = NULL;
+    if (s) {
+        s->program = NULL;
+        s->values = NULL;
+        s->staged = false;
+    }
     return false;
 }
 
 bool usp_surface_begin(usp_surface *s, const usp_program *p, const usp_values *values, double width, double height) {
+    if (!s) {
+        return false;
+    }
+    s->staged = false;
     usp_rect viewport = {.width = width, .height = height};
     if (!p || !values || p->site_count > USP_SITES || p->binding_count > USP_BINDINGS || !valid_box(viewport)) {
         return reject(s);
@@ -128,10 +150,19 @@ bool usp_surface_begin(usp_surface *s, const usp_program *p, const usp_values *v
     memset(s->next.index, 0, 2 * s->capacity * sizeof *s->next.index);
     s->next.count = 0;
     s->next.viewport = viewport;
+    s->next.scale = 1;
     s->depth = 0;
     s->layers[0] = (layer){.scale = 1, .clip = viewport};
     s->program = p;
     s->values = values;
+    return true;
+}
+
+bool usp_surface_set_scale(usp_surface *s, double scale) {
+    if (!s || !s->program || !(scale >= 1e-6 && scale <= 1e6)) {
+        return reject(s);
+    }
+    s->next.scale = scale;
     return true;
 }
 
@@ -145,7 +176,7 @@ static usp_rect transform(layer parent, usp_rect box) {
 }
 
 bool usp_surface_push(usp_surface *s, usp_rect box, double scale) {
-    if (!s->program || s->depth == USP_SURFACE_DEPTH || !valid_box(box) || !(scale > 0 && scale <= 1e12)) {
+    if (!s || !s->program || s->depth == USP_SURFACE_DEPTH || !valid_box(box) || !(scale > 0 && scale <= 1e12)) {
         return reject(s);
     }
     layer parent = s->layers[s->depth];
@@ -164,7 +195,7 @@ bool usp_surface_push(usp_surface *s, usp_rect box, double scale) {
 }
 
 bool usp_surface_pop(usp_surface *s) {
-    if (!s->program || !s->depth) {
+    if (!s || !s->program || !s->depth) {
         return reject(s);
     }
     --s->depth;
@@ -268,6 +299,9 @@ static bool supported(usp_control c, const char *kind) {
 }
 
 static bool append(usp_surface *s, usp_control c, const placement *placed) {
+    if (!s || !s->program) {
+        return reject(s);
+    }
     int site = usp_find_site(s->program, c.site);
     if (site < 0 || !supported(c, s->program->sites[site].kind) || s->next.count == s->capacity || !c.label ||
         !c.length || c.length >= USP_SURFACE_LABEL || usp_text_valid_prefix(c.label, c.length, false) != c.length) {
@@ -307,7 +341,7 @@ bool usp_surface_place(usp_surface *s, usp_control c, usp_rect rect, usp_rect cl
 }
 
 bool usp_surface_group(usp_surface *s, usp_control label) {
-    if (s->depth == USP_SURFACE_DEPTH || label.role != USP_LABEL || !usp_surface_add(s, label)) {
+    if (!s || s->depth == USP_SURFACE_DEPTH || label.role != USP_LABEL || !usp_surface_add(s, label)) {
         return reject(s);
     }
     const usp_node *n = &s->next.nodes[s->next.count - 1];
@@ -346,7 +380,7 @@ static bool unchanged(const usp_node *a, const usp_node *b) {
 }
 
 static void compare(usp_surface *s) {
-    if (!equal(s->next.viewport, s->live.viewport)) {
+    if (!equal(s->next.viewport, s->live.viewport) || s->next.scale != s->live.scale) {
         s->dirty = s->next.viewport;
         return;
     }
@@ -365,16 +399,18 @@ static void compare(usp_surface *s) {
     }
 }
 
-bool usp_surface_commit(usp_surface *s) {
-    if (!s->program || s->depth || UINT64_MAX - s->serial < s->next.count) {
-        return reject(s);
+static bool publish_next(usp_surface *s, bool mark_presented) {
+    if (UINT64_MAX - s->serial < s->next.count || (mark_presented && s->presented_generation == UINT64_MAX)) {
+        return false;
     }
-    s->program = NULL;
-    s->values = NULL;
+    bool same_scale = s->next.scale == s->live.scale;
     size_t focus = SIZE_MAX;
     size_t capture = SIZE_MAX;
     for (size_t i = 0; i < s->next.count; ++i) {
         usp_node *n = &s->next.nodes[i];
+        n->focused = false;
+        n->pressed = false;
+        n->preview = n->value;
         size_t entry = s->live.index[bucket(&s->live, n, s->capacity)];
         size_t prior = entry ? entry - 1 : SIZE_MAX;
         const usp_node *old = entry ? &s->live.nodes[prior] : NULL;
@@ -390,7 +426,7 @@ bool usp_surface_commit(usp_surface *s) {
             continue;
         }
         n->token = old->token;
-        if (prior == s->capture && same_box(old, n) && pick(&s->next, s->down_x, s->down_y) == i) {
+        if (same_scale && prior == s->capture && same_box(old, n) && pick(&s->next, s->down_x, s->down_y) == i) {
             capture = i;
             n->pressed = old->pressed;
             n->preview = old->preview;
@@ -398,27 +434,106 @@ bool usp_surface_commit(usp_surface *s) {
     }
     s->focus = focus;
     s->capture = capture;
-    compare(s);
+    if (mark_presented) {
+        s->dirty = (usp_rect){0};
+        s->pending_present = false;
+        ++s->presented_generation;
+    } else {
+        compare(s);
+        s->pending_present = true;
+    }
+    s->staged = false;
     frame old = s->live;
     s->live = s->next;
     s->next = old;
     return true;
 }
 
+bool usp_surface_commit(usp_surface *s) {
+    if (!s || !s->program || s->depth || UINT64_MAX - s->serial < s->next.count) {
+        return reject(s);
+    }
+    s->program = NULL;
+    s->values = NULL;
+    return publish_next(s, false);
+}
+
+bool usp_surface_stage(usp_surface *s) {
+    if (!s || !s->program || s->depth || UINT64_MAX - s->serial < s->next.count) {
+        return reject(s);
+    }
+    s->program = NULL;
+    s->values = NULL;
+    bool same_scale = s->next.scale == s->live.scale;
+    for (size_t i = 0; i < s->next.count; ++i) {
+        usp_node *n = &s->next.nodes[i];
+        n->focused = false;
+        n->pressed = false;
+        n->preview = n->value;
+        size_t entry = s->live.index[bucket(&s->live, n, s->capacity)];
+        size_t prior = entry ? entry - 1 : SIZE_MAX;
+        const usp_node *old = entry ? &s->live.nodes[prior] : NULL;
+        bool compatible = old && old->action == n->action && old->owner == n->owner && old->role == n->role &&
+                          old->disabled == n->disabled && eligible(old) == eligible(n);
+        if (compatible && prior == s->focus) {
+            n->focused = true;
+        }
+        if (same_scale && compatible && old->maximum == n->maximum && old->value == n->value &&
+            old->selected == n->selected && !strcmp(old->label, n->label) && prior == s->capture && same_box(old, n) &&
+            pick(&s->next, s->down_x, s->down_y) == i) {
+            n->pressed = old->pressed;
+            n->preview = old->preview;
+        }
+    }
+    s->staged = true;
+    return true;
+}
+
+void usp_surface_discard(usp_surface *s) {
+    if (s) {
+        s->program = NULL;
+        s->values = NULL;
+        s->staged = false;
+    }
+}
+
+bool usp_surface_present(usp_surface *s) {
+    if (!s || !s->staged) {
+        return false;
+    }
+    return publish_next(s, true);
+}
+
+bool usp_surface_has_staged(const usp_surface *s) {
+    return s && s->staged;
+}
+
+size_t usp_surface_staged_count(const usp_surface *s) {
+    return s && s->staged ? s->next.count : 0;
+}
+
+const usp_node *usp_surface_staged_at(const usp_surface *s, size_t index) {
+    return s && s->staged && index < s->next.count ? &s->next.nodes[index] : NULL;
+}
+
 size_t usp_surface_count(const usp_surface *s) {
-    return s->live.count;
+    return s ? s->live.count : 0;
 }
 
 const usp_node *usp_surface_at(const usp_surface *s, size_t index) {
-    return index < s->live.count ? &s->live.nodes[index] : NULL;
+    return s && index < s->live.count ? &s->live.nodes[index] : NULL;
 }
 
 const usp_node *usp_surface_pick(const usp_surface *s, double x, double y) {
-    return usp_surface_at(s, pick(&s->live, x, y));
+    return s ? usp_surface_at(s, pick(&s->live, x, y)) : NULL;
 }
 
 const usp_node *usp_surface_focused(const usp_surface *s) {
-    return usp_surface_at(s, s->focus);
+    return s ? usp_surface_at(s, s->focus) : NULL;
+}
+
+const usp_node *usp_surface_captured(const usp_surface *s) {
+    return s ? usp_surface_at(s, s->capture) : NULL;
 }
 
 static void focus_at(usp_surface *s, size_t index) {
@@ -435,7 +550,7 @@ static void focus_at(usp_surface *s, size_t index) {
 }
 
 void usp_surface_cancel(usp_surface *s) {
-    if (s->capture != SIZE_MAX) {
+    if (s && s->capture != SIZE_MAX) {
         usp_node *n = &s->live.nodes[s->capture];
         n->pressed = false;
         n->preview = n->value;
@@ -444,7 +559,45 @@ void usp_surface_cancel(usp_surface *s) {
     }
 }
 
+const usp_node *usp_surface_focus(usp_surface *s, const char *site, uint64_t occurrence) {
+    if (!s || !site || !site[0]) {
+        return NULL;
+    }
+    size_t len = strlen(site);
+    if (len >= USP_NAME) {
+        return NULL;
+    }
+    usp_node key = {.occurrence = occurrence};
+    memcpy(key.site, site, len);
+    size_t entry = s->live.index[bucket(&s->live, &key, s->capacity)];
+    if (!entry) {
+        return NULL;
+    }
+    size_t idx = entry - 1;
+    if (!eligible(&s->live.nodes[idx])) {
+        return NULL;
+    }
+    usp_surface_cancel(s);
+    focus_at(s, idx);
+    return &s->live.nodes[idx];
+}
+
+void usp_surface_blur(usp_surface *s) {
+    if (!s) {
+        return;
+    }
+    usp_surface_cancel(s);
+    if (s->focus != SIZE_MAX) {
+        s->live.nodes[s->focus].focused = false;
+        invalidate(s, s->live.nodes[s->focus].clip);
+        s->focus = SIZE_MAX;
+    }
+}
+
 const usp_node *usp_surface_tab(usp_surface *s, bool backward) {
+    if (!s) {
+        return NULL;
+    }
     usp_surface_cancel(s);
     size_t count = s->live.count;
     size_t i = s->focus == SIZE_MAX ? (backward ? 0 : count) : s->focus;
@@ -462,8 +615,13 @@ const usp_node *usp_surface_tab(usp_surface *s, bool backward) {
     return NULL;
 }
 
-static usp_command command(const usp_node *n, int value) {
-    usp_command result = {.action = n->action, .owner = n->owner, .occurrence = n->occurrence};
+static usp_command command(const usp_node *n, int value, uint64_t presented_generation) {
+    usp_command result = {
+        .action = n->action,
+        .owner = n->owner,
+        .occurrence = n->occurrence,
+        .presented_generation = presented_generation,
+    };
     switch (n->role) {
     case USP_LABEL:
         break;
@@ -487,6 +645,9 @@ static usp_command command(const usp_node *n, int value) {
 }
 
 usp_command usp_surface_invoke(usp_surface *s, uint64_t token, usp_request request) {
+    if (!s) {
+        return (usp_command){0};
+    }
     for (size_t i = 0; i < s->live.count; ++i) {
         const usp_node *n = &s->live.nodes[i];
         if (n->token != token || !eligible(n)) {
@@ -515,13 +676,16 @@ usp_command usp_surface_invoke(usp_surface *s, uint64_t token, usp_request reque
             value = n->maximum;
             break;
         }
-        return command(n, value);
+        return command(n, value, s->presented_generation);
     }
     return (usp_command){0};
 }
 
 usp_command usp_surface_pointer(usp_surface *s, usp_pointer_phase phase, uint64_t pointer, double x, double y) {
     usp_command out = {0};
+    if (!s) {
+        return out;
+    }
     if (s->capture != SIZE_MAX && pointer != s->pointer) {
         return out;
     }
@@ -553,7 +717,7 @@ usp_command usp_surface_pointer(usp_surface *s, usp_pointer_phase phase, uint64_
     }
     if (phase == USP_UP) {
         if (pressed) {
-            out = command(n, preview);
+            out = command(n, preview, s->presented_generation);
         }
         usp_surface_cancel(s);
     } else if (pressed != n->pressed || preview != n->preview) {

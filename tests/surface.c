@@ -408,6 +408,96 @@ static void failures(fixture *f) {
     CHECK(usp_surface_pointer(s, USP_UP, 4, 25, 25).effect == USP_TOGGLED);
 }
 
+static void staging_and_scale(fixture *f) {
+    usp_surface *s = usp_surface_open(8);
+    CHECK(s);
+    CHECK(usp_surface_presented_generation(s) == 0 && !usp_surface_has_staged(s) && !usp_surface_staged_count(s));
+    CHECK(!usp_surface_present(s) && !usp_surface_captured(s));
+
+    /* Stage candidate 1 without presenting: live surface stays empty and generation stays 0. */
+    usp_expr_value signals[] = {
+        {.type = USP_EXPR_BOOL, .boolean = false},
+        {.type = USP_EXPR_BOOL, .boolean = true},
+        {.type = USP_EXPR_SCALAR, .scalar = 0},
+    };
+    CHECK(usp_evaluate(f->p, NULL, signals, &f->v, NULL));
+    CHECK(usp_surface_begin(s, f->p, &f->v, 240, 160) && usp_surface_set_scale(s, 1.0));
+    CHECK(usp_surface_place(s, row, (usp_rect){0, 0, 100, 40}, (usp_rect){0, 0, 100, 40}));
+    CHECK(usp_surface_stage(s));
+    CHECK(usp_surface_has_staged(s) && usp_surface_staged_count(s) == 1 && usp_surface_staged_at(s, 0)->owner == 14);
+    CHECK(usp_surface_count(s) == 0 && usp_surface_presented_generation(s) == 0);
+    CHECK(!usp_surface_pick(s, 10, 10) && !usp_surface_tab(s, false));
+    CHECK(!usp_surface_pointer(s, USP_DOWN, 1, 10, 10).effect);
+
+    /* Discarding the staged candidate keeps generation at 0 and live empty. */
+    usp_surface_discard(s);
+    CHECK(!usp_surface_has_staged(s) && !usp_surface_staged_count(s) && !usp_surface_present(s));
+    CHECK(usp_surface_presented_generation(s) == 0 && usp_surface_count(s) == 0);
+
+    /* Stage and present frame 1. */
+    CHECK(usp_surface_begin(s, f->p, &f->v, 240, 160) && usp_surface_set_scale(s, 1.0));
+    CHECK(usp_surface_place(s, row, (usp_rect){0, 0, 100, 40}, (usp_rect){0, 0, 100, 40}));
+    CHECK(usp_surface_stage(s) && usp_surface_present(s));
+    CHECK(usp_surface_presented_generation(s) == 1 && !usp_surface_has_staged(s) && usp_surface_count(s) == 1);
+    CHECK(usp_surface_dirty(s).width == 0);
+
+    /* Hold press on row, then stage a candidate adding a new button at (0,60) and removing row, then discard. */
+    CHECK(!usp_surface_pointer(s, USP_DOWN, 2, 10, 10).effect);
+    CHECK(usp_surface_captured(s) && usp_surface_captured(s)->occurrence == row.occurrence);
+    CHECK(usp_surface_begin(s, f->p, &f->v, 240, 160) && usp_surface_set_scale(s, 1.0));
+    CHECK(usp_surface_place(s, button, (usp_rect){0, 60, 100, 40}, (usp_rect){0, 60, 100, 40}));
+    CHECK(usp_surface_stage(s));
+    /* Skipped candidate never authorizes invisible button or drops active press on row. */
+    CHECK(!usp_surface_pick(s, 10, 70));
+    CHECK(usp_surface_captured(s) && usp_surface_captured(s)->occurrence == row.occurrence);
+    usp_surface_discard(s);
+    CHECK(usp_surface_presented_generation(s) == 1);
+    usp_command cmd = usp_surface_pointer(s, USP_UP, 2, 10, 10);
+    CHECK(cmd.effect == USP_TOGGLED && cmd.occurrence == row.occurrence && cmd.owner == row.owner &&
+          cmd.presented_generation == 1);
+    CHECK(!usp_surface_captured(s));
+
+    /* Scale change during active capture cancels capture cleanly even with identical logical boxes. */
+    CHECK(!usp_surface_pointer(s, USP_DOWN, 3, 10, 10).effect);
+    CHECK(usp_surface_captured(s) && usp_surface_focused(s)->occurrence == row.occurrence);
+    CHECK(usp_surface_begin(s, f->p, &f->v, 240, 160) && usp_surface_set_scale(s, 2.0));
+    CHECK(usp_surface_place(s, row, (usp_rect){0, 0, 100, 40}, (usp_rect){0, 0, 100, 40}));
+    CHECK(usp_surface_place(s, button, (usp_rect){0, 60, 100, 40}, (usp_rect){0, 60, 100, 40}));
+    CHECK(usp_surface_stage(s) && usp_surface_present(s));
+    CHECK(usp_surface_presented_generation(s) == 2);
+    CHECK(!usp_surface_captured(s) && usp_surface_focused(s) && usp_surface_focused(s)->occurrence == row.occurrence);
+    CHECK(!usp_surface_pointer(s, USP_UP, 3, 10, 10).effect);
+
+    /* Explicit focus and blur helpers, plus command presented_generation stamping. */
+    const usp_node *focused = usp_surface_focus(s, "button", 0);
+    CHECK(focused && focused->action == button.action && usp_surface_focused(s) == focused);
+    cmd = usp_surface_invoke(s, focused->token, USP_ACTIVATE);
+    CHECK(cmd.effect == USP_ACTIVATED && cmd.action == button.action && cmd.presented_generation == 2);
+    CHECK(!usp_surface_focus(s, "missing", 0) && usp_surface_focused(s) == focused);
+    usp_surface_blur(s);
+    CHECK(!usp_surface_focused(s));
+
+    /* Invalid scales reject without mutating presented state or generation. */
+    double bad_scales[] = {0, -1, NAN, INFINITY, 1e7};
+    for (size_t i = 0; i < sizeof bad_scales / sizeof *bad_scales; ++i) {
+        CHECK(usp_surface_begin(s, f->p, &f->v, 240, 160));
+        CHECK(!usp_surface_set_scale(s, bad_scales[i]) && !usp_surface_stage(s));
+    }
+    CHECK(usp_surface_presented_generation(s) == 2 && usp_surface_count(s) == 2);
+
+    /* Legacy commit advances presented_generation only once presented() acknowledges it. */
+    CHECK(usp_surface_begin(s, f->p, &f->v, 240, 160));
+    CHECK(usp_surface_place(s, row, (usp_rect){0, 0, 100, 40}, (usp_rect){0, 0, 100, 40}));
+    CHECK(usp_surface_commit(s));
+    CHECK(usp_surface_presented_generation(s) == 2);
+    usp_surface_presented(s);
+    CHECK(usp_surface_presented_generation(s) == 3);
+    usp_surface_presented(s);
+    CHECK(usp_surface_presented_generation(s) == 3);
+
+    usp_surface_close(s);
+}
+
 int main(void) {
     CHECK(!usp_surface_open(0) && !usp_surface_open(USP_SURFACE_CAPACITY + 1));
     usp_surface_close(NULL);
@@ -423,6 +513,7 @@ int main(void) {
     collisions(&f);
     capacity(&f);
     failures(&f);
+    staging_and_scale(&f);
     free(f.p);
     usp_surface_close(f.s);
     puts("surface tests passed");
