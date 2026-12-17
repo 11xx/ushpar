@@ -10,7 +10,7 @@ enum { UI, MONO, DISPLAY = 14, MAX_LABELS = 64 };
 static const uint32_t cream = 0xffe6f3ff, dim = 0xffb3bfc7, accent = 0xff8bceff, muted = 0xff716c6a;
 typedef enum align { LEFT, CENTER, RIGHT } align;
 typedef struct signature {
-    gw_box controls[GW_MAX_CONTROLS], title, byline, track, volume_box;
+    gw_box controls[GW_MAX_CONTROLS], title, byline, track, volume_box, elapsed_box;
     float title_scale, byline_scale;
     bool carousel;
     int play_finish;
@@ -615,6 +615,7 @@ bool gw_labels_draw(gw_labels *a, const gw_layout *l, const gw_frame *f, const g
     v.byline = l->byline;
     v.track = l->track;
     v.volume_box = l->volume;
+    v.elapsed_box = elapsed_area(l);
     v.title_scale = l->title_size;
     v.byline_scale = l->byline_size;
     SDL_strlcpy(v.design, l->design, sizeof v.design);

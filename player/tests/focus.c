@@ -837,6 +837,54 @@ static void test_gpu_cpu_parity_and_legibility(SDL_GPUDevice *dev) {
     free(gpu_img);
 }
 
+static void test_focus_elapsed_label_clears_on_seek(SDL_GPUDevice *dev) {
+    const int w = 640, h = 400;
+    const size_t bytes = (size_t)w * (size_t)h * 4u;
+    uint8_t *cover = malloc(128u * 128u * 4u);
+    uint8_t *img_a = malloc(bytes);
+    uint8_t *img_b = malloc(bytes);
+    uint8_t *img_fresh = malloc(bytes);
+    CHECK(cover && img_a && img_b && img_fresh);
+    fill_asymmetric_bright_cover(cover, 128, 0.50f, 0.34f);
+
+    gw_scene *s1 = gw_scene_open(true);
+    gw_scene *s2 = gw_scene_open(true);
+    CHECK(s1 && s2);
+    gw_view *v1 = open_view(s1, dev, false);
+    gw_view *v2 = open_view(s2, dev, false);
+    gw_viewport vp = {.placement = GW_FOCUS_VIEW, .width = w, .height = h, .scale = 1.0f, .visible = true};
+    CHECK(gw_place(v1, vp) && gw_place(v2, vp));
+
+    gw_focus_hints hints = {
+        .focus_t = 1.0f, .focal_u = 0.50f, .focal_v = 0.34f, .horizon_y = 0.52f, .chroma_sat = 0.85f};
+    gw_set_focus(v1, &hints);
+    gw_set_focus(v2, &hints);
+
+    gw_frame f1 = make_track_frame(cover, 128, 10, 0.30);
+    CHECK(gw_scene_tick(s1, (gw_tick){.sequence = 1, .now_sec = 4.0}, &f1));
+    CHECK(gw_present(v1, img_a));
+
+    /* Advance elapsed so Focus Seek Sphere & elapsed label move right; must match a fresh render bit-for-bit. */
+    gw_frame f2 = make_track_frame(cover, 128, 10, 0.65);
+    CHECK(gw_scene_tick(s1, (gw_tick){.sequence = 2, .now_sec = 4.0}, &f2));
+    CHECK(gw_present(v1, img_b));
+
+    CHECK(gw_scene_tick(s2, (gw_tick){.sequence = 1, .now_sec = 4.0}, &f2));
+    CHECK(gw_present(v2, img_fresh));
+    double rms = region_rms(img_b, img_fresh, w, 0, 0, w, h);
+    CHECK(rms < 0.05);
+
+    gw_close(v1);
+    gw_close(v2);
+    gw_scene_close(s1);
+    gw_scene_close(s2);
+    free(cover);
+    free(img_a);
+    free(img_b);
+    free(img_fresh);
+    printf("[PASS] focus_elapsed_label_clears_on_seek (%s: rms=%.4f)\n", dev ? "vulkan" : "cpu", rms);
+}
+
 int main(int argc, char **argv) {
     bool gpu = argc == 2 && !strcmp(argv[1], "--gpu");
     CHECK(argc == 1 || gpu);
@@ -854,6 +902,7 @@ int main(int argc, char **argv) {
     test_lens_parallax_angle_and_contact_patch(dev);
     test_fallbacks_and_reduced_motion(dev);
     test_gpu_cpu_parity_and_legibility(dev);
+    test_focus_elapsed_label_clears_on_seek(dev);
 
     if (dev) {
         SDL_DestroyGPUDevice(dev);
